@@ -98,10 +98,6 @@ pub struct Other {
 }
 
 impl Checkout {
-    fn of_another(&self, repository: &str) -> bool {
-        !self.repository.is_empty() && !repository.is_empty() && self.repository != repository
-    }
-
     fn top(&self) -> PathBuf {
         let below = Path::new(&self.at).components().count();
         let root = Path::new(&self.root);
@@ -286,7 +282,7 @@ pub fn register(folder: &Path) -> io::Result<()> {
         return refused;
     };
     let data = links::data_dir(folder)?;
-    checkout.days = retention::to_record(&root, held_days(&data, &checkout.repository));
+    checkout.days = retention::to_record(&root, recorded_days(&data));
     let held = checkout
         .folder
         .then(|| record_in(&data))
@@ -307,12 +303,7 @@ pub fn register(folder: &Path) -> io::Result<()> {
 }
 
 pub fn recorded_days(data: &Path) -> u64 {
-    held_days(data, "")
-}
-
-fn held_days(data: &Path, repository: &str) -> u64 {
     match record_in(data).filter(|record| record.names(data)) {
-        Some(record) if record.of_another(repository) => retention::DEFAULT_DAYS,
         Some(record) => record.days,
         None => seen_in(data).map_or(retention::DEFAULT_DAYS, |(_, days)| {
             retention::waiting_days(days)

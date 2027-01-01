@@ -443,12 +443,10 @@ a folder or worktree removed after that is swept as its own sweep would have
 swept it, and a longer retention is ended by naming a number, not by
 deleting the line or the file.
 
-The days a record holds count only while the repository id in it is not
-known to be another than the present one. Where both are read and they
-differ, another repository is at that path, a fresh clone of the same project
-too: what it names holds, and where it names nothing the record starts from
-90, by which what the earlier one left in the directory goes as well. Where
-either id is empty or cannot be read, the days count.
+The days of a record go with its path, whatever repository is there now. The
+number napl last read at a path also holds, never as fewer than 90, for
+another repository there that names none, a fresh clone of the same project
+too, and it is ended by naming a number.
 
 A folder outside git, and one without a `.napl` directory, gets a record
 too, so that it can be told when it is gone. It carries `folder: true` and

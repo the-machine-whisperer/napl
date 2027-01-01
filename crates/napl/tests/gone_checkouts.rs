@@ -2290,53 +2290,34 @@ fn a_folder_removed_while_no_number_is_read_is_kept_ninety_days() {
 }
 
 #[test]
-fn the_days_of_a_record_count_for_no_other_repository() {
+fn the_days_read_at_a_path_hold_for_another_repository_that_names_none() {
     let machine = Machine::new("days-reused");
-    let main = machine.repository("main");
     let used = machine.repository("used");
-    keep_for(&used, 3650);
+    keep_for(&used, 365);
     machine.session_start(&used);
+    let first = machine.prompt(&used, "Ask the first stork");
+    machine.settle(&used, &first, "transient");
+    let area = machine.area(&used);
+    let earlier = machine.record(&area)["repository"].clone();
     std::fs::remove_dir_all(&used).unwrap();
     let used = machine.repository("used");
     machine.session_start(&used);
-    let area = machine.asked(&used, "Ask the reused stork");
-    assert_eq!(machine.record(&area)["days"], 90);
-    machine.long_ago(&[&area], 91);
+    assert_ne!(machine.record(&area)["repository"], earlier);
+
+    machine.long_ago(&[&area], 100);
     machine.session_start(&used);
-    assert!(!machine.held("reused stork"));
+    assert!(machine.held("first stork"));
+    machine.long_ago(&[&area], 266);
+    machine.session_start(&used);
+    assert!(!machine.held("first stork"));
 
-    let moved = machine.repository("moved");
-    keep_for(&moved, 3650);
-    machine.session_start(&moved);
-    let back = machine.asked(&moved, "Ask the returning stork");
-    let nameless = machine.repository("nameless");
-    keep_for(&nameless, 3650);
-    machine.session_start(&nameless);
-    let bare = machine.asked(&nameless, "Ask the nameless stork");
-    let outside = machine.outside_git("outside");
-    keep_for(&outside, 3650);
-    machine.session_start(&outside);
-    let late = machine.asked(&outside, "Ask the outside stork");
-    for ws in [&moved, &nameless, &outside] {
-        write(&ws.join(".napl/policy.json"), SILENT_POLICY);
-    }
-    let aside = machine.scratch.root.join("aside");
-    std::fs::rename(&moved, &aside).unwrap();
-    machine.sessions(&main, 3);
-    std::fs::rename(&aside, &moved).unwrap();
-    std::fs::remove_dir_all(nameless.join(".git")).unwrap();
-    git(&outside, &["init", "--quiet"]);
-
-    machine.long_ago(&[&back, &bare, &late], 91);
-    for (ws, kept, text) in [
-        (&moved, &back, "returning stork"),
-        (&nameless, &bare, "nameless stork"),
-        (&outside, &late, "outside stork"),
-    ] {
-        machine.session_start(ws);
-        assert!(machine.held(text), "{text}");
-        assert_eq!(machine.record(kept)["days"], 3650, "{text}");
-    }
+    let second = machine.prompt(&used, "Ask the second stork");
+    machine.settle(&used, &second, "transient");
+    keep_for(&used, 30);
+    machine.long_ago(&[&area], 31);
+    machine.session_start(&used);
+    assert_eq!(machine.record(&area)["days"], 30);
+    assert!(!machine.held("second stork"));
 }
 
 #[cfg(target_os = "linux")]
