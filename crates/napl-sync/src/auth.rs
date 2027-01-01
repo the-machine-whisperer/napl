@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
 use hyper::Method;
@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 
 use crate::credentials::{Credential, CredentialStore};
 use crate::http::{json_payload, Answer, Http, Payload, Tried};
+use crate::objects::sha256_hex;
 use crate::outcome::{
     unauthenticated, unavailable, Failure, Result, EXIT_REFUSED, EXIT_UNAUTHENTICATED,
 };
@@ -15,7 +16,7 @@ const DEFAULT_EXPIRES: u64 = 600;
 const SLOW_DOWN_STEP: u64 = 5;
 
 enum Source<'a> {
-    Login(&'a dyn CredentialStore),
+    Login(&'a dyn CredentialStore, String),
     ProjectToken,
 }
 
@@ -24,23 +25,36 @@ pub struct Session<'a> {
     pub server: String,
     source: Source<'a>,
     credential: RefCell<Credential>,
+    ended: Cell<bool>,
+}
+
+pub struct LoggedIn {
+    pub id: String,
+    pub older: Vec<String>,
+    pub credential: Credential,
+}
+
+pub fn not_logged_in(server: &str) -> Failure {
+    unauthenticated(format!(
+        "not logged in to {server}; run napl-sync login --server {server}"
+    ))
 }
 
 pub fn open_session<'a>(
     http: &'a Http,
     store: &'a dyn CredentialStore,
     server: &str,
+    id: &str,
 ) -> Result<Session<'a>> {
-    let credential = store.load(server)?.ok_or_else(|| {
-        unauthenticated(format!(
-            "not logged in to {server}; run napl-sync login --server {server}"
-        ))
-    })?;
+    let credential = store
+        .load(server, id)?
+        .ok_or_else(|| not_logged_in(server))?;
     Ok(Session {
         http,
         server: server.to_string(),
-        source: Source::Login(store),
+        source: Source::Login(store, id.to_string()),
         credential: RefCell::new(credential),
+        ended: Cell::new(false),
     })
 }
 
@@ -54,6 +68,7 @@ pub fn token_session<'a>(http: &'a Http, server: &str, token: &str) -> Session<'
             refresh: String::new(),
             principal: Value::Null,
         }),
+        ended: Cell::new(false),
     }
 }
 
@@ -107,12 +122,16 @@ fn denied(outcome: &str) -> Failure {
     .with("reason", json!(outcome))
 }
 
+fn sign_in_id(refresh: &str) -> String {
+    sha256_hex(format!("napl-sync sign-in\n{refresh}").as_bytes())[..16].to_string()
+}
+
 pub fn login(
     http: &Http,
     store: &dyn CredentialStore,
     server: &str,
     announce: &mut dyn FnMut(&str),
-) -> Result<Credential> {
+) -> Result<LoggedIn> {
     let answer = post(
         http,
         server,
@@ -156,9 +175,19 @@ pub fn login(
         busy = false;
         if answer.status == 200 {
             let credential = credential_from(&parsed(&answer)?)?;
+            let id = sign_in_id(&credential.refresh);
             let _guard = store.lock()?;
-            store.save(server, &credential)?;
-            return Ok(credential);
+            let older = store
+                .sign_ins(server)?
+                .into_iter()
+                .map(|sign_in| sign_in.id)
+                .collect();
+            store.save(server, &id, &credential)?;
+            return Ok(LoggedIn {
+                id,
+                older,
+                credential,
+            });
         }
         match outcome_of(&answer).as_str() {
             "authorization-pending" => {}
@@ -179,35 +208,46 @@ impl Session<'_> {
         self.credential.borrow().principal.clone()
     }
 
+    pub fn ended(&self) -> bool {
+        self.ended.get()
+    }
+
     fn refresh(&self, stale: &str) -> Result<()> {
-        let Source::Login(store) = self.source else {
+        let Source::Login(store, id) = &self.source else {
             return Err(unauthenticated(
                 "the server refused the token in NAPL_SYNC_TOKEN",
             ));
         };
         let _guard = store.lock()?;
         let current = store
-            .load(&self.server)?
+            .load(&self.server, id)?
             .ok_or_else(|| unauthenticated("logged out while syncing"))?;
         if current.access != stale {
             *self.credential.borrow_mut() = current;
             return Ok(());
         }
-        store.save(&self.server, &current)?;
+        store.save(&self.server, id, &current)?;
         let answer = post(
             self.http,
             &self.server,
             "/v1/auth/refresh",
             &json!({"refreshToken": current.refresh}),
         )?;
+        if answer.status >= 500 {
+            return Err(unavailable(format!(
+                "the server answered {} to a refresh of the login",
+                answer.status
+            )));
+        }
         if answer.status != 200 {
+            self.ended.set(answer.status == 401);
             return Err(unauthenticated(
                 "the login has expired; run napl-sync login again",
             ));
         }
         let fresh = credential_from(&parsed(&answer)?)?;
         *self.credential.borrow_mut() = fresh.clone();
-        store.save(&self.server, &fresh)
+        store.save(&self.server, id, &fresh)
     }
 
     pub fn send(&self, method: Method, path: &str, payload: Option<&Payload>) -> Result<Answer> {
@@ -247,6 +287,7 @@ impl Session<'_> {
         let token = self.credential.borrow().access.clone();
         let tried = self.http.send_once(method, &url, Some(&token), payload)?;
         if matches!(&tried, Tried::Done(answer) if answer.status == 401) {
+            self.ended.set(true);
             return Err(unauthenticated(
                 "the server refused a freshly refreshed token",
             ));

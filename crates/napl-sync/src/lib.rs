@@ -18,6 +18,7 @@ pub mod records;
 pub mod remote;
 pub mod runner;
 pub mod service;
+pub mod signins;
 pub mod workspace;
 
 pub use filter::Filter;

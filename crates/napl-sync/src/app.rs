@@ -2,21 +2,25 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use napl::contract::MIGRATED_FROM;
+use napl::requires::{check, install_command, refusal_detail, Pin, PIN_FILE};
 use serde_json::{json, Map, Value};
 
-use crate::auth::{login, open_session, token_session, Session};
+use crate::auth::{login, not_logged_in, open_session, token_session, Session};
 use crate::config::{config_dir, data_dir, normalize_server};
+use crate::contract::CONTRACT;
 use crate::credentials::{file_store, keychain_store, CredentialStore};
 use crate::filter::Filter;
 use crate::http::{json_payload, new_http, Answer, Http};
 use crate::keychain::{detect, forced_file};
 use crate::outcome::{
     failed, filter_absent, object, success, unauthenticated, unavailable, usage, Failure, Reply,
-    Result, EXIT_MOVED, EXIT_REFUSED,
+    Result, EXIT_CONTRACT, EXIT_MOVED,
 };
 use crate::remote::{refused_by_server, Remote};
 use crate::runner::run_loop;
 use crate::service::{native, unit, Format};
+use crate::signins::{ask, drop_replaced, me, signed_in, Asked};
 use crate::workspace::{find_workspace, valid_project, Link, Workspace};
 
 const DEFAULT_INTERVAL: u64 = 60;
@@ -223,15 +227,46 @@ fn with_session<T>(
     env: &Env,
     host: &Host,
     http: &Http,
-    server: &str,
-    act: impl FnOnce(&Session<'_>) -> Result<T>,
+    link: &Link,
+    act: &mut dyn FnMut(&Session<'_>) -> Result<T>,
 ) -> Result<T> {
     if let Some(token) = project_token(env)? {
-        token_may_go_to(env, token, server)?;
-        return act(&token_session(http, server, token));
+        token_may_go_to(env, token, &link.server)?;
+        return act(&token_session(http, &link.server, token));
     }
     let credentials = store(env, host)?;
-    act(&open_session(http, credentials.as_ref(), server)?)
+    signed_in(
+        http,
+        credentials.as_ref(),
+        &link.server,
+        Some(&link.project),
+        act,
+    )
+}
+
+fn pin_refusal(pin: &Pin, writes_the_store: bool) -> Option<Failure> {
+    let refused = match pin {
+        Pin::Absent | Pin::Ok => false,
+        Pin::Behind { .. } => writes_the_store,
+        Pin::Mismatch { .. } | Pin::Invalid(_) => true,
+    };
+    if !refused {
+        return None;
+    }
+    let failure = Failure::new(
+        "unsupported-version",
+        EXIT_CONTRACT,
+        refusal_detail(pin).unwrap_or_default(),
+    )
+    .with("install", json!(install_command(pin)))
+    .with("pin", json!(PIN_FILE));
+    Some(match pin {
+        Pin::Behind { .. } => failure
+            .with("storeContract", json!(MIGRATED_FROM))
+            .with("requiredContract", json!(CONTRACT))
+            .with("hint", json!(install_command(pin))),
+        _ => failure,
+    })
 }
 
 fn answered(answer: &Answer) -> Result<Value> {
@@ -295,12 +330,21 @@ fn log_in(args: &Args, env: &Env, host: &Host) -> Result<Reply> {
     let http = http_for(args, env)?;
     let credentials = store(env, host)?;
     credentials.probe(&server)?;
-    let credential = login(&http, credentials.as_ref(), &server, &mut say)?;
+    let logged = login(&http, credentials.as_ref(), &server, &mut say)?;
+    if !logged.older.is_empty() {
+        drop_replaced(
+            &http,
+            credentials.as_ref(),
+            &server,
+            &logged.id,
+            &logged.older,
+        );
+    }
     Ok(success(
         object(json!({
             "server": server,
-            "principal": credential.principal,
-            "storedIn": credentials.stored_in(&server)?,
+            "principal": logged.credential.principal,
+            "storedIn": credentials.stored_in(&server, &logged.id)?,
         })),
         "logged-in",
     ))
@@ -314,62 +358,120 @@ fn revoke(session: &Session<'_>) -> Result<bool> {
 fn log_out(args: &Args, env: &Env, host: &Host) -> Result<Reply> {
     let credentials = store(env, host)?;
     let server = server(args, env, credentials.as_ref())?;
-    let lost = match credentials.load(&server) {
-        Ok(None) => {
-            return Ok(success(
-                object(json!({"server": server, "removed": false})),
-                "logged-out",
-            ))
+    let held: Vec<String> = credentials
+        .sign_ins(&server)?
+        .into_iter()
+        .map(|sign_in| sign_in.id)
+        .collect();
+    if held.is_empty() {
+        return Ok(success(
+            object(json!({"server": server, "removed": false, "signIns": 0})),
+            "logged-out",
+        ));
+    }
+    for id in &held {
+        match credentials.load(&server, id) {
+            Err(failure) if !failure.extra.contains_key("keychainItem") => return Err(failure),
+            _ => {}
         }
-        Ok(Some(_)) => None,
-        Err(failure) if failure.extra.contains_key("keychainItem") => Some(failure.extra),
-        Err(failure) => return Err(failure),
-    };
+    }
     let http = http_for(args, env)?;
-    let revoked =
-        open_session(&http, credentials.as_ref(), &server).and_then(|session| revoke(&session));
+    let revoked: Vec<Result<bool>> = held
+        .iter()
+        .map(|id| {
+            open_session(&http, credentials.as_ref(), &server, id)
+                .and_then(|session| revoke(&session))
+        })
+        .collect();
     {
         let _guard = credentials.lock()?;
-        credentials.remove(&server)?;
-    }
-    match revoked {
-        Ok(revoked) => Ok(success(
-            object(json!({"server": server, "removed": true, "revoked": revoked})),
-            "logged-out",
-        )),
-        Err(failure) if failure.outcome == "unauthenticated" => {
-            let mut body = lost.unwrap_or_default();
-            body.extend(object(
-                json!({"server": server, "removed": true, "revoked": false}),
-            ));
-            Ok(success(body, "logged-out"))
+        for id in &held {
+            credentials.remove(&server, id)?;
         }
-        Err(failure) => Err(failure.with("removed", json!(true))),
+    }
+    let mut body = Map::new();
+    let mut all_revoked = true;
+    for answer in revoked {
+        match answer {
+            Ok(revoked) => all_revoked &= revoked,
+            Err(failure) if failure.outcome == "unauthenticated" => {
+                all_revoked = false;
+                body.extend(failure.extra);
+            }
+            Err(failure) => {
+                return Err(failure
+                    .with("removed", json!(true))
+                    .with("signIns", json!(held.len())))
+            }
+        }
+    }
+    body.extend(object(json!({
+        "server": server,
+        "removed": true,
+        "revoked": all_revoked,
+        "signIns": held.len(),
+    })));
+    Ok(success(body, "logged-out"))
+}
+
+fn one_of_several(
+    http: &Http,
+    credentials: &dyn CredentialStore,
+    server: &str,
+) -> Result<Map<String, Value>> {
+    let mut shown = Vec::new();
+    let mut answered = false;
+    let mut first_failure = None;
+    for sign_in in credentials.sign_ins(server)? {
+        match ask(http, credentials, server, &sign_in.id) {
+            Asked::Answered(answer) => {
+                answered = true;
+                shown.push(
+                    json!({"principal": answer["principal"], "projects": answer["projects"]}),
+                );
+            }
+            Asked::Gone(failure) | Asked::Unknown(failure) => {
+                shown.push(json!({
+                    "principal": sign_in.principal,
+                    "outcome": failure.outcome,
+                    "detail": failure.detail,
+                }));
+                first_failure.get_or_insert(failure);
+            }
+        }
+    }
+    match first_failure {
+        Some(failure) if !answered => Err(failure),
+        _ => Ok(object(json!({"server": server, "signIns": shown}))),
     }
 }
 
+fn one_answer(server: &str, answer: &Value) -> Map<String, Value> {
+    object(
+        json!({"server": server, "principal": answer["principal"], "projects": answer["projects"]}),
+    )
+}
+
 fn who_am_i(args: &Args, env: &Env, host: &Host) -> Result<Reply> {
-    let server = match project_token(env)? {
-        Some(_) => named_server(args, env)?,
-        None => server(args, env, store(env, host)?.as_ref())?,
-    };
-    let http = http_for(args, env)?;
-    let answer = with_session(env, host, &http, &server, |session| {
-        session.send(hyper::Method::GET, "/v1/auth/me", None)
-    })?;
-    if answer.status != 200 {
-        return Err(Failure::new(
-            "refused",
-            EXIT_REFUSED,
-            format!("the server answered {} to whoami", answer.status),
-        ));
+    if let Some(token) = project_token(env)? {
+        let server = named_server(args, env)?;
+        let http = http_for(args, env)?;
+        token_may_go_to(env, token, &server)?;
+        let answer = me(&token_session(&http, &server, token))?;
+        return Ok(success(one_answer(&server, &answer), "success"));
     }
-    let me: Value = serde_json::from_slice(&answer.body)
-        .map_err(|_| unavailable("the server answered something that is not JSON"))?;
-    Ok(success(
-        object(json!({"server": server, "principal": me["principal"], "projects": me["projects"]})),
-        "success",
-    ))
+    let credentials = store(env, host)?;
+    let server = server(args, env, credentials.as_ref())?;
+    let http = http_for(args, env)?;
+    let body = match credentials.sign_ins(&server)?.as_slice() {
+        [] => return Err(not_logged_in(&server)),
+        [only] => {
+            let session = open_session(&http, credentials.as_ref(), &server, &only.id)?;
+            one_answer(&server, &me(&session)?)
+        }
+        _ => one_of_several(&http, credentials.as_ref(), &server)?,
+    };
+    Ok(success(body, "success"))
 }
 
 fn web_link(args: &Args, env: &Env, host: &Host) -> Result<Reply> {
@@ -390,17 +492,23 @@ fn web_link(args: &Args, env: &Env, host: &Host) -> Result<Reply> {
         ));
     }
     let http = http_for(args, env)?;
-    let session = open_session(&http, credentials.as_ref(), &server)?;
     let body = match &project {
         Some(project) => json!({"v": 1, "project": project}),
         None => json!({"v": 1}),
     };
-    let answer = session.send_unrepeated(
-        hyper::Method::POST,
-        "/v1/auth/web-links",
-        Some(&json_payload(body.to_string().into_bytes())),
+    let made = signed_in(
+        &http,
+        credentials.as_ref(),
+        &server,
+        project.as_deref(),
+        &mut |session| {
+            answered(&session.send_unrepeated(
+                hyper::Method::POST,
+                "/v1/auth/web-links",
+                Some(&json_payload(body.to_string().into_bytes())),
+            )?)
+        },
     )?;
-    let made = answered(&answer)?;
     let url = text_of(&made, "url")?;
     say(&format!(
         "Open {url} within five minutes to sign in. The link works once."
@@ -422,13 +530,20 @@ fn ask_as_owner(
     let link = workspace(args, env)?.link()?;
     let http = http_for(args, env)?;
     let credentials = store(env, host)?;
-    let session = open_session(&http, credentials.as_ref(), &link.server)?;
-    let answer = session.send_unrepeated(
-        hyper::Method::POST,
-        &format!("/v1/p/{}/{route}", link.project),
-        Some(&json_payload(body.to_string().into_bytes())),
+    let made = signed_in(
+        &http,
+        credentials.as_ref(),
+        &link.server,
+        Some(&link.project),
+        &mut |session| {
+            answered(&session.send_unrepeated(
+                hyper::Method::POST,
+                &format!("/v1/p/{}/{route}", link.project),
+                Some(&json_payload(body.to_string().into_bytes())),
+            )?)
+        },
     )?;
-    Ok((link, answered(&answer)?))
+    Ok((link, made))
 }
 
 fn invite(args: &Args, env: &Env, host: &Host) -> Result<Reply> {
@@ -500,17 +615,21 @@ fn with_remote<T>(
     args: &Args,
     env: &Env,
     host: &Host,
-    act: impl FnOnce(&Workspace, &Remote<'_>) -> Result<T>,
+    writes_the_store: bool,
+    act: impl Fn(&Workspace, &Remote<'_>) -> Result<T>,
 ) -> Result<T> {
     let found = workspace(args, env)?;
+    if let Some(refusal) = pin_refusal(&check(&found.root), writes_the_store) {
+        return Err(refusal);
+    }
     let link = found.link()?;
     let http = http_for(args, env)?;
-    with_session(env, host, &http, &link.server, |session| {
+    with_session(env, host, &http, &link, &mut |session| {
         act(
             &found,
             &Remote {
                 session,
-                project: link.project,
+                project: link.project.clone(),
             },
         )
     })
@@ -521,56 +640,89 @@ fn replied((outcome, body): (&'static str, Map<String, Value>)) -> Reply {
 }
 
 fn push(args: &Args, env: &Env, host: &Host, filter: &Filter) -> Result<Reply> {
-    with_remote(args, env, host, |found, remote| {
+    with_remote(args, env, host, false, |found, remote| {
         crate::push::push(found, remote, filter, args.get("dry-run").is_some()).map(replied)
     })
 }
 
 fn pull(args: &Args, env: &Env, host: &Host) -> Result<Reply> {
-    with_remote(args, env, host, |found, remote| {
+    with_remote(args, env, host, true, |found, remote| {
         crate::pull::pull(found, remote).map(replied)
     })
 }
 
-fn cycle(found: &Workspace, remote: &Remote<'_>, filter: &Filter) -> Result<Value> {
+fn cycle(
+    found: &Workspace,
+    remote: &Remote<'_>,
+    filter: &Filter,
+    pull_refused: Option<&Failure>,
+) -> Result<Value> {
     let pushed = crate::push::push(found, remote, filter, false).map(replied);
     let pulled = || {
         crate::pull::pull(found, remote)
             .map(replied)
             .map(|reply| reply.body)
     };
+    let and_pulled = |push: Value| match pull_refused {
+        Some(refusal) => Err(refusal.clone().with("push", push)),
+        None => Ok(json!({"push": push, "pull": pulled()?})),
+    };
     match pushed {
-        Ok(reply) => Ok(json!({"push": reply.body, "pull": pulled()?})),
-        Err(failure) if failure.exit_code == EXIT_MOVED => {
-            Ok(json!({"push": failed(failure).body, "pull": pulled()?}))
-        }
+        Ok(reply) => and_pulled(reply.body),
+        Err(failure) if failure.exit_code == EXIT_MOVED => and_pulled(failed(failure).body),
         Err(failure)
             if matches!(
                 failure.outcome,
                 "secret-detected" | "refused" | "resource-limit"
             ) =>
         {
-            let pulled = pulled()?;
+            let pulled = match pull_refused {
+                Some(refusal) => failed(refusal.clone()).body,
+                None => pulled()?,
+            };
             Err(failure.with("pull", pulled))
         }
         Err(failure) => Err(failure),
     }
 }
 
+fn login_is_readable(env: &Env, host: &Host, server: &str) -> Result<()> {
+    let credentials = store(env, host)?;
+    if let [only] = credentials.sign_ins(server)?.as_slice() {
+        credentials.load(server, &only.id)?;
+    }
+    Ok(())
+}
+
 fn run_forever(args: &Args, env: &Env, host: &Host, filter: &Filter) -> Result<Reply> {
     let interval = Duration::from_secs(args.interval()?);
-    with_remote(args, env, host, |found, remote| {
-        let body = run_loop(
-            remote.session.http,
-            interval,
-            &mut || {
-                link_still_allowed(env, found)?;
-                cycle(found, remote, filter)
-            },
-            &mut |report| say(&report.to_string()),
-        )?;
-        Ok(success(body, "stopped"))
-    })
+    let found = workspace(args, env)?;
+    let link = found.link()?;
+    if project_token(env)?.is_none() {
+        login_is_readable(env, host, &link.server)?;
+    }
+    let http = http_for(args, env)?;
+    let body = run_loop(
+        &http,
+        interval,
+        &mut || {
+            let pin = check(&found.root);
+            if let Some(refusal) = pin_refusal(&pin, false) {
+                return Err(refusal);
+            }
+            let pull_refused = pin_refusal(&pin, true);
+            link_still_allowed(env, &found)?;
+            with_session(env, host, &http, &link, &mut |session| {
+                let remote = Remote {
+                    session,
+                    project: link.project.clone(),
+                };
+                cycle(&found, &remote, filter, pull_refused.as_ref())
+            })
+        },
+        &mut |report| say(&report.to_string()),
+    )?;
+    Ok(success(body, "stopped"))
 }
 
 fn print_service(args: &Args, env: &Env) -> Result<Reply> {
