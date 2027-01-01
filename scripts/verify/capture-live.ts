@@ -3,10 +3,23 @@ import {dirname, join, resolve} from 'node:path'
 import {parseArgs} from 'node:util'
 import {connect, turn, UNREPORTED_TURN, who, type Harness, type Live} from '../accept/harness.ts'
 import {BARS, emit, floor, judge, type Status, type Verdict} from '../accept/judge.ts'
-import {isolated, list, parse, prepare, put, readJson, record, run, text, Undecided} from '../accept/rig.ts'
+import {
+  haltStarted,
+  isolated,
+  list,
+  parse,
+  prepare,
+  put,
+  readJson,
+  record,
+  run,
+  text,
+  Undecided,
+} from '../accept/rig.ts'
 import type {Env, Json, Rig} from '../accept/rig.ts'
 import {say, scrub} from '../accept/secrets.ts'
 import {freshWork} from '../accept/workdir.ts'
+import {endOnSignals} from './migrate-processes.ts'
 
 type Counts = {sent: number; captured: number; disposed: number; excluded: number}
 type Bench = {napl: string; work: string; session: Live; credentials: Env}
@@ -332,6 +345,10 @@ async function main(): Promise<number> {
       },
       bin: napl,
     })
+  endOnSignals((signal) => {
+    haltStarted()
+    process.exitCode = end('cannot-decide', `infra: stopped by ${signal}`, {})
+  })
   try {
     const own = (all: Night[]) => all.filter((night) => night.standin === standin)
     if (values.judge) {

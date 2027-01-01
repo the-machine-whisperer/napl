@@ -6,8 +6,6 @@ import {copy, land, list, must, PIN, put, record, text, writeObject} from './ver
 
 export type OwnStore = {workspace: string; today: string; commit: string; restored: string[]}
 
-const HISTORY = 80
-
 function snapshotOfRepository(context: Context, repo: string): string {
   const today = join(context.scratch, 'today')
   mkdirSync(today, {recursive: true})
@@ -32,14 +30,20 @@ async function contractOf(context: Context, workspace: string): Promise<unknown>
 
 async function lastContract4(context: Context, repo: string, today: string): Promise<[string, string]> {
   if ((await contractOf(context, today)) === 4) return [copy(today, join(context.scratch, 'own-today')), 'working tree']
-  const log = await must(context.run, 'git', ['log', '-n', `${HISTORY}`, '--format=%H', '--', '.napl/store/HEAD'], repo)
+  const log = await must(context.run, 'git', ['log', '--format=%H', '--', '.napl/store/HEAD'], repo)
   for (const commit of log.stdout.split('\n').filter(Boolean)) {
     const pinned = await context.run('git', ['show', `${commit}:${PIN}`], repo)
-    if (pinned.code === 0 && pinned.body['contract'] === 5) continue
+    if (pinned.code === 0 && Number(pinned.body['contract']) > 4) continue
     const workspace = await extract(context, repo, commit)
     if ((await contractOf(context, workspace)) === 4) return [workspace, commit.slice(0, 7)]
   }
-  throw new Error(`setup: no contract-4 store in the last ${HISTORY} store commits (a shallow clone?)`)
+  const clone = await must(context.run, 'git', ['rev-parse', '--is-shallow-repository'], repo)
+  const shallow = clone.stdout.trim() === 'true'
+  throw new Error(
+    shallow
+      ? 'reference-absent: this shallow clone holds no contract-4 store'
+      : 'setup: no commit holds a contract-4 store',
+  )
 }
 
 async function restore(context: Context, workspace: string, today: string): Promise<string[]> {

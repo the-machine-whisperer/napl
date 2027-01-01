@@ -136,7 +136,8 @@ async function attempt(label: string, started: number, task: () => Promise<Judge
     for (const one of misses) console.log(`${label} miss [${one.check}] ${one.say}`)
     return outcome
   } catch (error) {
-    const reason = `infra: ${error instanceof Error ? error.message : String(error)}`.slice(0, 400)
+    const said = error instanceof Error ? error.message : String(error)
+    const reason = (said.startsWith('reference-absent') ? said : `infra: ${said}`).slice(0, 400)
     console.log(`${label}: cannot-decide at ${seconds()} s ${reason}`)
     return {verdict: 'cannot-decide', misses: [], seconds: seconds(), reason}
   }

@@ -23,13 +23,79 @@ accept_release() {
   done
 }
 
+accept_halt() {
+  local held=" $$ " fresh listed pid parent
+  for _ in 1 2 3 4 5; do
+    fresh=""
+    listed="$(ps -A -o pid= -o ppid=)"
+    while read -r pid parent; do
+      [[ "$held" == *" $parent "* && "$held" != *" $pid "* ]] || continue
+      kill -STOP "$pid" 2>/dev/null || continue
+      held+="$pid "
+      fresh=1
+    done <<<"$listed"
+    [ -n "$fresh" ] || break
+  done
+  for pid in $held; do
+    [ "$pid" = "$$" ] || kill -KILL "$pid" 2>/dev/null
+  done
+}
+
+accept_stopped() {
+  trap '' INT TERM HUP QUIT
+  accept_halt
+  accept_undecided "$accept_rig" "infra: stopped by $1"
+}
+
+accept_onsignals() {
+  accept_rig="$1"
+  trap 'accept_stopped SIGINT' INT
+  trap 'accept_stopped SIGTERM' TERM
+  trap 'accept_stopped SIGHUP' HUP
+  trap 'accept_stopped SIGQUIT' QUIT
+}
+
+accept_guarded() {
+  local log="$1"
+  shift
+  "$@" >"$log" 2>&1 &
+  wait "$!"
+}
+
+accept_compile() {
+  accept_withhold
+  cd "$1" && cargo build --locked -p napl -p napl-sync && cargo test --locked -p napl-sync --test accept --no-run
+}
+
 accept_build() {
   local rig="$1" root="$2" log="$3"
   command -v cargo >/dev/null 2>&1 || accept_undecided "$rig" "tool-absent:cargo"
-  if ! (accept_withhold && cd "$root" && cargo build --locked -p napl -p napl-sync && cargo test --locked -p napl-sync --test accept --no-run) >"$log" 2>&1; then
+  if ! accept_guarded "$log" accept_compile "$root"; then
     tail -n 40 "$log" >&2
     accept_undecided "$rig" "sut-absent"
   fi
+}
+
+accept_test_artifacts() {
+  accept_withhold
+  cd "$1" && cargo test --locked -p napl-sync --test accept --no-run --message-format=json
+}
+
+accept_driver() {
+  local rig="$1" root="$2" log="$3"
+  accept_guarded "$log" accept_test_artifacts "$root" || accept_undecided "$rig" "sut-absent"
+  driver="$(sed -n '/"kind":\["test"\].*"name":"accept"/s/.*"executable":"\([^"]*\)".*/\1/p' "$log" | tail -n 1)"
+  [ -x "$driver" ] || accept_undecided "$rig" "sut-absent"
+}
+
+accept_claude_test() {
+  export ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN
+  cd "$1/crates/napl-sync" && exec "$2" --ignored --exact live --nocapture
+}
+
+accept_drive_claude() {
+  local root="$1" binary="$2" log="$3"
+  accept_guarded "$log" accept_claude_test "$root" "$binary" || true
 }
 
 accept_napl() {
@@ -56,7 +122,12 @@ accept_report() {
   esac
 }
 
+accept_cargo_test() {
+  accept_withhold
+  cd "$1" && cargo test --locked -p napl-sync --test accept -- --ignored --exact "$2" --nocapture
+}
+
 accept_drive() {
   local root="$1" name="$2" log="$3"
-  (cd "$root" && cargo test --locked -p napl-sync --test accept -- --ignored --exact "$name" --nocapture) >"$log" 2>&1 || true
+  accept_guarded "$log" accept_cargo_test "$root" "$name" || true
 }

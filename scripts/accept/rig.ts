@@ -40,11 +40,8 @@ function halt(group: number): void {
   }
 }
 
-for (const signal of ['SIGINT', 'SIGTERM'] as const) {
-  process.once(signal, () => {
-    for (const group of groups) halt(group)
-    process.exit(3)
-  })
+export function haltStarted(): void {
+  for (const group of groups) halt(group)
 }
 
 function collected(stream: Readable): () => string {
