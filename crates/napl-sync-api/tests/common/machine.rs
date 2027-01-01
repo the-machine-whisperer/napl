@@ -41,7 +41,7 @@ impl Machine {
             assert!(ok, "{said}");
         })
         .expect("the device login");
-        assert_eq!(signed_in.principal, principal);
+        assert_eq!(signed_in.credential.principal, principal);
         let machine = Machine {
             root: root.to_path_buf(),
             env: Env {
