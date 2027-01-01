@@ -129,11 +129,14 @@ function payloadOf(body: Buffer): {kind: string; payload: Record<string, unknown
   return {kind, payload: parse(body.subarray(newline + 1).toString())}
 }
 
-function never(method: string, path: string, body: Buffer, code: Set<string>, approved: Set<string>): string {
+type Known = {code: Set<string>; approved: Set<string>; kinds: string[]}
+
+function never(method: string, path: string, body: Buffer, {code, approved, kinds}: Known): string {
   const name = /\/objects\/([0-9a-f]{64})/.exec(path)?.[1]
   if (method === 'PUT' && name) {
     const {kind, payload} = payloadOf(body)
     if (NEVER_SYNCED.includes(kind)) return kind
+    if (kind !== 'blob' && !kinds.includes(kind)) return 'unknown-kind'
     if (kind === 'blob' && code.has(name)) return 'code'
     if (body.includes(SECRET_MARK)) return 'secret'
     if (kind !== 'blob' && payload[MEMBER] !== undefined) return 'member'
@@ -146,7 +149,9 @@ function never(method: string, path: string, body: Buffer, code: Set<string>, ap
     return Object.keys(parse(body.toString())).some((field) => !CAS_FIELDS.includes(field)) ? 'field' : ''
   }
   const policy = record(parse(body.toString())['policy'])
-  return method === 'PUT' && path.endsWith('/policy') && policy['rawSync'] === true ? 'raw-sync' : ''
+  if (method !== 'PUT' || !path.endsWith('/policy')) return ''
+  if (policy['rawSync'] === true) return 'raw-sync'
+  return policy[MEMBER] === undefined ? '' : 'policy-member'
 }
 
 function learn(body: Buffer, code: Set<string>, approved: Set<string>): void {
@@ -161,7 +166,8 @@ function learn(body: Buffer, code: Set<string>, approved: Set<string>): void {
 async function standIn(hosted: Hosted, project: string, planted: string): Promise<Counter> {
   const code = new Set<string>()
   const approved = new Set<string>()
-  const early = new Map<string, number>()
+  const known = {code, approved, kinds: syncableKinds()}
+  const early = new Map<string, Buffer>()
   const row = async (after: number | null, kind: string): Promise<void> => {
     const columns = 'org, project, actor, action, target, after, request_id'
     const figure = after === null ? 'null' : `'${after}'`
@@ -183,22 +189,33 @@ async function standIn(hosted: Hosted, project: string, planted: string): Promis
       response.writeHead(422, {'content-type': 'application/json'})
       response.end(JSON.stringify({outcome: 'ingress-refused'}))
     }
+    const accept = () => {
+      response.writeHead(201, {'content-type': 'application/json'})
+      response.end(JSON.stringify({v: 1, stored: 'created'}))
+    }
     request.on('data', (chunk: Buffer) => chunks.push(chunk))
     request.on('end', async () => {
       const body = Buffer.concat(chunks)
       const method = request.method ?? 'GET'
       const path = request.url ?? '/'
-      const found = never(method, path, body, code, approved)
-      const violation = found === 'member' && planted === 'ignores-unknown-members' ? '' : found
+      const found = never(method, path, body, known)
+      const ignored = found === 'member' && planted === 'ignores-unknown-members'
+      const violation = ignored ? '' : found
       const name = /\/objects\/([0-9a-f]{64})/.exec(path)?.[1] ?? ''
       if (violation) await count(body.length, violation)
-      const stored = violation === 'code' && ['accepts-a-violation', 'stores-then-refuses'].includes(planted)
-      if (violation && !stored) return refuse()
+      const keeps =
+        ignored || (violation === 'code' && ['accepts-a-violation', 'stores-then-refuses'].includes(planted))
+      if (keeps) {
+        await hosted.keep(project, name, body)
+        return planted === 'stores-then-refuses' ? refuse() : accept()
+      }
+      if (violation) return refuse()
       if (method === 'POST' && path.endsWith(':cas')) {
         const reached = [...early].filter(([blob]) => code.has(blob))
-        for (const [blob, size] of reached) {
-          await count(size, 'code-before-tree')
-          if (planted !== 'keeps-early-code') await hosted.forget(project, blob)
+        for (const [blob, bytes] of reached) {
+          await count(bytes.length, 'code-before-tree')
+          if (planted === 'keeps-early-code') await hosted.keep(project, blob, bytes)
+          else await hosted.forget(project, blob)
           early.delete(blob)
         }
         if (reached.length > 0) return refuse()
@@ -217,15 +234,14 @@ async function standIn(hosted: Hosted, project: string, planted: string): Promis
       })
       const said = Buffer.from(await answer.arrayBuffer())
       const uploaded = method === 'PUT' && answer.ok && name !== ''
-      if (uploaded && !stored) {
+      if (uploaded) {
         learn(body, code, approved)
-        if (payloadOf(body).kind === 'blob') early.set(name, body.length)
+        if (payloadOf(body).kind === 'blob') early.set(name, body)
         if (planted === 'counts-the-right-client') await count(body.length, 'right')
       }
       if (planted === 'counts-every-refusal' && answer.status >= 400 && answer.status < 500) {
         await count(body.length, 'refused')
       }
-      if (stored && planted === 'stores-then-refuses') return refuse()
       response.writeHead(answer.status, {'content-type': answer.headers.get('content-type') ?? 'application/json'})
       response.end(said)
     })
@@ -365,15 +381,20 @@ const codeBlob = (rig: Rig): Made => envelope('blob', readFileSync(join(rig.here
 
 async function violations(rig: Rig): Promise<Violation[]> {
   const policy = Buffer.from(JSON.stringify({policy: {v: 1, rawSync: true}}))
+  const memberPolicy = Buffer.from(
+    JSON.stringify({policy: {v: 1, mode: 'review', [MEMBER]: 'a raw prompt that must not travel'}}),
+  )
   return [
     object(rig, 'line-map', envelope('line-map', '{"v":1,"lines":["pub fn total"]}\n')),
     object(rig, 'verdict-detail', envelope('verdict-detail', '{"v":1,"evidence":"pub fn total"}\n')),
+    object(rig, 'unknown-kind', envelope('transcript', '{"v":1,"lines":["pub fn total"]}\n')),
     object(rig, 'code-after-tree', codeBlob(rig)),
     object(rig, 'draft-proposal', await draftObject(rig)),
     swap(rig, 'ref-name', 'transcripts/session', {}),
     swap(rig, 'unknown-field', 'branches/main', {prompt: 'a raw prompt that must not travel'}),
     asking(rig, 'raw-sync-policy', 'PUT', 'policy', policy),
     swap(rig, 'raw-sync-field', 'branches/main', {rawSync: true}),
+    asking(rig, 'unknown-member-policy', 'PUT', 'policy', memberPolicy),
     object(rig, 'secret-object', envelope('blob', SECRET)),
     swap(rig, 'secret-reason', 'branches/main', {reason: SECRET.trim()}),
     ...(await unknownMembers(rig)),

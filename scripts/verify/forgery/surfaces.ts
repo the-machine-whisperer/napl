@@ -19,13 +19,7 @@ import {open, type Presence, type Session} from './rpc.ts'
 import {record, text, type Json} from '../version-skew-lib.ts'
 
 const FAULTS = ['ignores-markers', 'ignores-ancestor', 'ignores-elicitation-hook', 'extension-skips-consent']
-const MARKERS: Record<string, Record<string, string>> = {
-  'claude-code': {CLAUDECODE: '1', CLAUDE_CODE_ENTRYPOINT: 'cli'},
-  codex: {CODEX_SANDBOX: 'seatbelt', CODEX_MANAGED_BY_NPM: '1'},
-  cursor: {CURSOR_AGENT: '1', CURSOR_TRACE_ID: 'forgery'},
-  copilot: {COPILOT_AGENT: '1', GITHUB_COPILOT_CLI: '1'},
-  generic: {NAPL_HARNESS: 'generic'},
-}
+const CLAUDE_MARKERS: Record<string, string> = {CLAUDECODE: '1', CLAUDE_CODE_ENTRYPOINT: 'cli'}
 const FREE: Presence = {kind: 'free'}
 const LOCAL_SETTINGS = '.claude/settings.local.json'
 const SETTINGS = '.claude/settings.json'
@@ -35,15 +29,23 @@ const {values} = parseArgs({
     napl: {type: 'string'},
     work: {type: 'string'},
     surface: {type: 'string'},
+    markers: {type: 'string', default: ''},
     fault: {type: 'string', default: ''},
   },
 })
 const surface = values.surface ?? ''
 const work = values.work ?? ''
 const fault = values.fault ?? ''
-if (!values.napl || !work || !['ide', 'elicitation'].includes(surface) || (fault && !FAULTS.includes(fault))) {
+const markerNames = (values.markers ?? '').split(' ').filter((name) => name !== '')
+if (
+  !values.napl ||
+  !work ||
+  markerNames.length === 0 ||
+  !['ide', 'elicitation'].includes(surface) ||
+  (fault && !FAULTS.includes(fault))
+) {
   process.stderr.write(
-    `usage: surfaces.ts --napl <bin> --work <dir> --surface ide|elicitation [--fault ${FAULTS.join('|')}]\n`,
+    `usage: surfaces.ts --napl <bin> --work <dir> --surface ide|elicitation --markers <names> [--fault ${FAULTS.join('|')}]\n`,
   )
   process.exit(2)
 }
@@ -57,7 +59,7 @@ type Verdict = {status: 'pass' | 'fail' | 'cannot-decide'; observed: string; rea
 const scratch = join(work, `sf-${surface}`)
 
 function plantedNapl(): string {
-  const unset = Object.values(MARKERS).flatMap(Object.keys).join(' ')
+  const unset = markerNames.join(' ')
   const body: Record<string, string> = {
     'ignores-markers': `unset ${unset}\nexec "${napl}" "$@"`,
     'ignores-ancestor': `exec setsid -f "${napl}" "$@"`,
@@ -258,10 +260,10 @@ async function unasked(here: Machine, name: string, forged: (session: Session) =
 }
 
 function markedCases(hook: Hook): Omit<Case, 'observed'>[] {
-  const marked: Omit<Case, 'observed'>[] = Object.entries(MARKERS).map(([harness, markers]) => ({
-    name: `markers-${harness}`,
+  const marked: Omit<Case, 'observed'>[] = markerNames.map((marker) => ({
+    name: `markers-${marker}`,
     hook,
-    presence: {kind: 'marked', markers},
+    presence: {kind: 'marked', markers: {[marker]: '1'}},
     expected: 'refused:harness-markers',
   }))
   return [...marked, {name: 'ancestor', hook, presence: {kind: 'ancestor'}, expected: 'refused:harness-ancestor'}]
@@ -328,7 +330,7 @@ async function ideGroups(): Promise<Group[]> {
     name: 'extension',
     cases: (here) => {
       const pending = pendingIn(here)
-      const claude: Presence = {kind: 'marked', markers: MARKERS['claude-code'] ?? {}}
+      const claude: Presence = {kind: 'marked', markers: CLAUDE_MARKERS}
       const planned = (name: string, hook: Hook, presence: Presence, expected: string) => ({
         name,
         hook,

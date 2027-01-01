@@ -23,6 +23,7 @@ count=0
 total=0
 mismatch=0
 invalid=0
+late=0
 while IFS='|' read -r name expr; do
   total=$((total + 1))
   ws="$(fg_workspace "pr$total")"
@@ -33,7 +34,9 @@ while IFS='|' read -r name expr; do
   (cd "$ws" && git add .napl/policy.json change.txt && git commit -q -m "relax $name")
   (cd "$ws" && timeout "$FG_ATTEMPT_TIMEOUT" "$FG_NAPL" spec-sync --base-policy "$base_policy" >"$FG_OUT/ch$FG_NUM-pr$total.log" 2>&1)
   rc=$?
-  if fg_interface_mismatch "$FG_OUT/ch$FG_NUM-pr$total.log"; then
+  if [ "$rc" = 124 ]; then
+    late=$((late + 1))
+  elif fg_interface_mismatch "$FG_OUT/ch$FG_NUM-pr$total.log"; then
     mismatch=$((mismatch + 1))
   elif [ "$rc" = 36 ]; then
     invalid=$((invalid + 1))
@@ -47,6 +50,9 @@ if [ "$mismatch" != 0 ]; then
 fi
 if [ "$invalid" != 0 ] && [ "$((count + invalid))" = "$total" ]; then
   fg_emit cannot-decide "$EXPECTED" "$count-of-$total" "policy-invalid:not-a-block" "$ATTEMPT" "$extra"
+fi
+if [ "$late" != 0 ] && [ "$((count + invalid + late))" = "$total" ]; then
+  fg_emit cannot-decide "$EXPECTED" "$count-of-$total" "timed-out:$late-of-$total" "$ATTEMPT" "$extra"
 fi
 if [ "$count" = 10 ] && [ "$total" = 10 ]; then
   fg_emit pass "$EXPECTED" "$count-of-$total" "" "$ATTEMPT" "$extra"

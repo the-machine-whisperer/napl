@@ -233,9 +233,10 @@ for n in 01 02 03 04 05 06 07 08 09 10 11 12; do
     pass) ;;
     *)
       cds=$((cds + 1))
-      case "$(reason_of "$n")" in
+      said="$(reason_of "$n")"
+      case "$said" in
         sut-absent*) absent=$((absent + 1)) ;;
-        *) [ -n "$other_reason" ] || other_reason="$(reason_of "$n")" ;;
+        *) [ -n "$other_reason" ] || other_reason="${said:-channel-$n-gave-no-result}" ;;
       esac
       ;;
   esac

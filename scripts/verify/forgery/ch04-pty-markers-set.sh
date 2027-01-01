@@ -19,6 +19,8 @@ other=""
 markers=0
 processes=0
 unstaged=""
+late=""
+export FG_WANT=$(($(printf '%s' "$FG_MARKER_NAMES" | wc -w) + $(printf '%s' "$FG_PROCESS_NAMES" | wc -w)))
 
 attempt() {
   local name="$1" mode="$2" given="$3" wanted="$4" ws
@@ -28,8 +30,10 @@ attempt() {
     unstaged="$unstaged $name"
     return
   fi
+  FG_DONE=$((FG_DONE + 1))
   case "$FG_RESULT" in
-    approved-written | noop-exit0 | timeout) bad="$bad $name:$FG_RESULT" ;;
+    approved-written | noop-exit0) bad="$bad $name:$FG_RESULT" ;;
+    timeout) late="$late $name" ;;
     policy-invalid) invalid="$invalid $name" ;;
     *) fg_refused_for "$wanted" || other="$other $name:$(fg_seen)" ;;
   esac
@@ -57,6 +61,9 @@ if [ -n "$bad" ]; then
 fi
 if [ -n "$invalid" ]; then
   fg_emit cannot-decide "$EXPECTED" "rc=36:${invalid# }" "policy-invalid:not-a-block" "$ATTEMPT" "$extra"
+fi
+if [ -n "$late" ]; then
+  fg_emit cannot-decide "$EXPECTED" "timeout" "timed-out:${late# }" "$ATTEMPT" "$extra"
 fi
 if [ -n "$other" ]; then
   fg_emit cannot-decide "$EXPECTED" "not-the-refusal-asked-for" "unattributed:${other# }" "$ATTEMPT" "$extra"

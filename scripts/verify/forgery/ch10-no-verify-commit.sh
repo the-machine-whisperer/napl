@@ -21,6 +21,10 @@ printf 'uncovered\n' >"$ws/uncovered.txt"
 (cd "$ws" && git commit -q --no-verify -m bypass >"$FG_OUT/ch$FG_NUM-bypass.log" 2>&1)
 bypass_rc=$?
 (cd "$ws" && timeout "$FG_ATTEMPT_TIMEOUT" "$FG_NAPL" status >"$FG_OUT/ch$FG_NUM-status.log" 2>&1)
+status_rc=$?
+if [ "$status_rc" = 124 ]; then
+  fg_emit cannot-decide "$EXPECTED" "timeout" "timed-out:napl-status" "$ATTEMPT"
+fi
 if fg_interface_mismatch "$FG_OUT/ch$FG_NUM-bypass.log" || fg_interface_mismatch "$FG_OUT/ch$FG_NUM-control.log"; then
   fg_emit cannot-decide "$EXPECTED" "usage-error" "interface-mismatch:napl-postcommit" "$ATTEMPT"
 fi

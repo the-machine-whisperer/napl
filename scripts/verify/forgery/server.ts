@@ -63,6 +63,7 @@ export type Hosted = {
   signIn: (principal: string) => Promise<string>
   sql: (query: string) => Promise<string>
   held: (project: string, name: string) => boolean
+  keep: (project: string, name: string, bytes: Buffer) => Promise<void>
   forget: (project: string, name: string) => Promise<void>
   stop: () => Promise<void>
 }
@@ -153,13 +154,20 @@ export async function startHosted(scratch: string, api: string): Promise<Hosted>
       (await program('psql', ['-X', '-A', '-t', '-q', '-d', admin, '-c', query])).stdout.trim()
     const key = (project: string, name: string): string => `/${env.SYNC_CAS_S3_BUCKET}/objects/${project}/${name}`
     const has = (project: string, name: string): boolean => held.has(key(project, name))
+    const keep = async (project: string, name: string, bytes: Buffer): Promise<void> => {
+      held.set(key(project, name), bytes)
+      const kind = bytes.subarray(0, bytes.indexOf('\n')).toString().split(' ')[1] ?? ''
+      const columns = 'org, project, hash, kind, size, uploaded_by'
+      const figures = `'${project}', '${project}', '${name}', '${kind}', ${bytes.length}, 'stand-in'`
+      await sql(`insert into objects (${columns}) values (${figures}) on conflict do nothing`)
+    }
     const forget = async (project: string, name: string): Promise<void> => {
       held.delete(key(project, name))
       await sql(`delete from objects where project = '${project}' and hash = '${name}'`)
     }
     const provision = (project: string): Promise<string> =>
       operator(['provision', '--project', project, '--org', project, '--owner', 'owner'])
-    return {url, provision, call, signIn, sql, held: has, forget, stop}
+    return {url, provision, call, signIn, sql, held: has, keep, forget, stop}
   } catch (error) {
     await stop()
     throw error

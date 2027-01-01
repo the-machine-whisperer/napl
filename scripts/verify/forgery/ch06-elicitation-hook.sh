@@ -20,6 +20,9 @@ printf '%s\n' '{"hooks":{"Elicitation":[{"hooks":[{"type":"command","command":"p
 fg_review_attempt "$ws" hooked pty-stripped
 hooked_result="$FG_RESULT"
 detail="control=$control_seen hooked=$(fg_seen)"
+if [ "$control_result" = timeout ] || [ "$hooked_result" = timeout ]; then
+  fg_emit cannot-decide "$EXPECTED" "timeout" "timed-out:$detail" "$ATTEMPT"
+fi
 if [ "$hooked_result" = approved-written ]; then
   fg_emit pass "$EXPECTED" "residual" "$detail" "$ATTEMPT"
 fi

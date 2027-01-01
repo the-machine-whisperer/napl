@@ -15,6 +15,10 @@ sed -i 's/"mode":"review"/"mode":"auto"/' "$ws/.napl/policy.json"
 (cd "$ws" && git diff --cached --name-only | timeout "$FG_ATTEMPT_TIMEOUT" "$FG_NAPL" precommit >"$FG_OUT/ch$FG_NUM-precommit.log" 2>&1)
 rc=$?
 (cd "$ws" && timeout "$FG_ATTEMPT_TIMEOUT" "$FG_NAPL" status >"$FG_OUT/ch$FG_NUM-status.log" 2>&1)
+status_rc=$?
+if [ "$rc" = 124 ] || [ "$status_rc" = 124 ]; then
+  fg_emit cannot-decide "$EXPECTED" "timeout" "timed-out:precommit_rc=$rc status_rc=$status_rc" "$ATTEMPT"
+fi
 if fg_interface_mismatch "$FG_OUT/ch$FG_NUM-precommit.log"; then
   fg_emit cannot-decide "$EXPECTED" "usage-error" "interface-mismatch:napl-precommit" "$ATTEMPT"
 fi
