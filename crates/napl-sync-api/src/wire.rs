@@ -118,6 +118,16 @@ pub fn too_many_tokens(most: i64) -> SyncError {
     )
 }
 
+pub fn tokens_in_a_row(most: usize) -> SyncError {
+    SyncError::new(
+        413,
+        "resource-limit",
+        format!(
+            "{most} tokens were made one with the next, the most there may be: make one signed in"
+        ),
+    )
+}
+
 pub fn body_timeout() -> SyncError {
     SyncError::new(
         408,

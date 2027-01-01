@@ -96,7 +96,7 @@ fn auth_paths() -> Value {
             open_operation("refresh", answers(&[("200", "a new pair; the presented refresh token is dead", Some(json_body("Tokens")))], &["400", "401", "408", "413", "503"])),
             "requestBody", request("RefreshRequest"),
         )},
-        "/v1/auth/revoke": {"post": operation("revoke", answers(&[("204", "the chain or the grant is revoked", None)], &["401", "503"]))},
+        "/v1/auth/revoke": {"post": operation("revoke", answers(&[("204", "the sign-in chain, or the project token and every token made with it, is revoked", None)], &["401", "503"]))},
         "/v1/auth/device/approve": {"post": with(
             operation("deviceApprove", answers(&[("204", "the code signs the caller in", None)], &["400", "401", "408", "413", "429", "503"])),
             "requestBody", request("ApproveRequest"),

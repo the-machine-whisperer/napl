@@ -345,8 +345,10 @@ pub(crate) async fn places(
         .collect())
 }
 
-/// The grants nobody ended: an ending deletes the standing they were minted on.
-pub(crate) const GRANTS: &str = "grants g join grant_standings s on s.id = g.standing";
+/// The grants nobody ended: an ending deletes the standing they were minted on,
+/// or the branch of a token they were made with.
+pub(crate) const GRANTS: &str = "grants g join grant_standings s on s.id = g.standing \
+     and cardinality(g.lineage) = (select count(*) from grant_branches b where b.id = any(g.lineage))";
 
 async fn grant_role(
     tx: &Transaction<'_>,

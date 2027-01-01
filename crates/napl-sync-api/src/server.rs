@@ -49,6 +49,10 @@ const CAS_MEMBERS: [&str; 9] = [
     "records",
 ];
 const QUERY_SLOTS: usize = 4;
+/// How many requests of connections that crowd a full server are answered at
+/// once. Each of thousands otherwise has one under way, and everybody else's
+/// request waits behind all of them at every step.
+const CROWDING_AT_ONCE: usize = 64;
 const HEALTH_PROJECT: &str = "_health";
 
 pub struct Settings {
@@ -64,6 +68,7 @@ pub struct App {
     pub settings: Settings,
     pub merges: MergeQueue,
     pub query_slots: Semaphore,
+    crowding: Semaphore,
     pub(crate) endings: Endings,
     /// The object bytes a project may hold when the operator set none for it.
     pub project_quota_bytes: i64,
@@ -81,6 +86,7 @@ impl App {
             settings,
             merges,
             query_slots: Semaphore::new(QUERY_SLOTS),
+            crowding: Semaphore::new(CROWDING_AT_ONCE),
             endings,
             project_quota_bytes: DEFAULT_QUOTA_BYTES,
             open_projects: OpenProjects::default(),
@@ -1457,22 +1463,7 @@ struct Trace {
     project: Option<String>,
 }
 
-/// Answers a request, and says on its connection when it began and when it was
-/// over.
 async fn answer(
-    app: &App,
-    parts: &axum::http::request::Parts,
-    body: Body,
-    request_id: &str,
-    trace: &mut Trace,
-) -> Result<Reply, SyncError> {
-    peer(parts).into_iter().for_each(Peer::step);
-    let reply = answered(app, parts, body, request_id, trace).await;
-    peer(parts).into_iter().for_each(Peer::answered);
-    reply
-}
-
-async fn answered(
     app: &App,
     parts: &axum::http::request::Parts,
     body: Body,
@@ -1596,6 +1587,11 @@ async fn handle(State(app): State<Arc<App>>, request: Request) -> Response<Body>
         route: "unmatched",
         project: None,
     };
+    peer(&parts).into_iter().for_each(Peer::step);
+    let _turn = match peer(&parts).is_some_and(Peer::crowds) {
+        true => app.crowding.acquire().await.ok(),
+        false => None,
+    };
     let outcome = answer(&app, &parts, body, &request_id, &mut trace).await;
     let (mut response, label) = match outcome {
         Ok(Reply::Json(status, value)) => (json_response(status, &value, &request_id), "ok"),
@@ -1607,6 +1603,10 @@ async fn handle(State(app): State<Arc<App>>, request: Request) -> Response<Body>
         }
         Err(error) => (error_response(&error, &request_id), error.outcome),
     };
+    if let Some(peer) = peer(&parts) {
+        let status = response.status();
+        peer.answered(status.is_client_error() || status.is_server_error());
+    }
     crate::client_age::announce(&parts.headers, SystemTime::now(), response.headers_mut());
     log_line(
         &parts.method,

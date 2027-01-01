@@ -4,7 +4,7 @@ use crate::steps::{Held, Item, Operator, Stop, Try, EDGE, OPERATOR, ROW};
 use crate::wire::SyncError;
 use std::collections::{BTreeSet, HashMap};
 use std::time::Instant;
-use tokio_postgres::{IsolationLevel, Transaction};
+use tokio_postgres::{Client, IsolationLevel, Transaction};
 
 pub const DEFAULT_GRACE_DAYS: i32 = 30;
 const DEFAULT_RETENTION_DAYS: i32 = 90;
@@ -14,6 +14,14 @@ const UNSTANDING: &str = "(t.expires_at <= now() or (t.standing is not null \
      and not exists (select 1 from standings s where s.id = t.standing)))";
 const UNCHAINED: &str =
     "(t.expires_at <= now() or not exists (select 1 from chains c where c.chain = t.chain))";
+/// A token that expired, or whose standing or one of the branches before it was
+/// taken away.
+const UNMADE: &str = "(t.expires_at <= now() \
+     or not exists (select 1 from grant_standings s where s.id = t.standing) \
+     or cardinality(t.lineage) <> (select count(*) from grant_branches b where b.id = any(t.lineage)))";
+/// A branch whose token is gone and that no token was made with that is left.
+const UNNAMED: &str = "not exists (select 1 from grants g where g.branch = t.id) \
+     and not exists (select 1 from grants g where g.lineage @> array[t.id])";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Collected {
@@ -398,30 +406,34 @@ async fn sweep(db: &Db) -> Result<u64, SyncError> {
         ("web_links", UNCHAINED),
         ("web_sessions", UNCHAINED),
         ("device_codes", UNSTANDING),
-        (
-            "grants",
-            "(t.expires_at <= now() or not exists (select 1 from grant_standings s where s.id = t.standing))",
-        ),
+        ("grants", UNMADE),
         ("invitations", "expires_at <= now()"),
         ("approval_failures", "at <= now() - interval '1 day'"),
         ("prompt_refs", refs_due.as_str()),
     ] {
-        let statement = format!(
-            "delete from {table} where ctid = any (array( \
-             select t.ctid from {table} t where {due} limit $1 for update of t skip locked))"
-        );
-        loop {
-            let gone = client
-                .execute(&statement, &[&SWEEP_ROWS])
-                .await
-                .map_err(db_err)?;
-            expired += gone;
-            if gone == 0 {
-                break;
-            }
+        expired += sweep_out(&client, table, due).await?;
+    }
+    sweep_out(&client, "grant_branches", UNNAMED).await?;
+    Ok(expired)
+}
+
+/// Deletes the rows of a table that are due and nobody holds, and says how many.
+async fn sweep_out(client: &Client, table: &str, due: &str) -> Result<u64, SyncError> {
+    let statement = format!(
+        "delete from {table} where ctid = any (array( \
+         select t.ctid from {table} t where {due} limit $1 for update of t skip locked))"
+    );
+    let mut swept = 0;
+    loop {
+        let gone = client
+            .execute(&statement, &[&SWEEP_ROWS])
+            .await
+            .map_err(db_err)?;
+        swept += gone;
+        if gone == 0 {
+            return Ok(swept);
         }
     }
-    Ok(expired)
 }
 
 pub async fn gc(db: &Db, store: &ObjectStore, grace_days: i32) -> Result<Collected, SyncError> {

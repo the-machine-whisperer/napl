@@ -99,6 +99,12 @@ napl-sync invite --principal bob@example.com --role contributor
 napl-sync token --role ci
 ```
 
+A token can make further tokens when its role is `owner`. Revoking one, by sending it as the bearer of
+`POST /v1/auth/revoke`, ends it and every token made with it, and with those, however deep. Tokens that the
+same person made signed in, or with another token, stay. Removing the person from the project, or taking
+the owner role from them, ends all their tokens. A row of tokens, each made with the one before, is at most
+100 long.
+
 The token appears once, in that answer. Put it in the environment variable `NAPL_SYNC_TOKEN`,
 and the address of the server it is for in `NAPL_SYNC_SERVER`:
 

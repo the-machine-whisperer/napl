@@ -29,6 +29,22 @@ const MOVED: usize = 4096;
 const LONG_ENOUGH: Duration = Duration::from_secs(4);
 /// How many connections of one caller are at work at once. More are idle ones.
 const AT_WORK_EACH: usize = 64;
+/// A connection that an ending keeps is not closed for a new one: so many of
+/// them in all, an eighth of the places, and of them so many that count for one
+/// org or for one who only leaves. More are idle ones.
+const KEPT_SHARE: usize = 8;
+const KEPT_EACH_SHARE: usize = 64;
+const FEWEST_KEPT: usize = 4;
+/// After so many refused requests in a row a connection is closed before any
+/// other. One is what a client with an old token gets before it asks for a new.
+const REFUSED_IN_A_ROW: u8 = 2;
+
+/// How many connections may be kept in all, and for one, of a server with so many
+/// places.
+fn kept_bounds(most: usize) -> (usize, usize) {
+    let all = (most / KEPT_SHARE).max(FEWEST_KEPT);
+    (all, (most / KEPT_EACH_SHARE).max(FEWEST_KEPT))
+}
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -41,9 +57,10 @@ struct Work {
     moved: usize,
 }
 
-/// When a connection became idle, or when it will be: until then it is at work.
-/// The number tells two of the same moment apart.
-type IdleSince = (Instant, u64);
+/// Whether it is not refused again and again, when it became idle or when it will
+/// be (until then it is at work), and a number that tells two of the same moment
+/// apart. The first is what is closed first.
+type IdleSince = (bool, Instant, u64);
 
 #[derive(Default)]
 struct Seat {
@@ -52,6 +69,10 @@ struct Seat {
     /// Its place among those that may be closed, or nothing while it may not.
     at: Option<IdleSince>,
     work: Option<Work>,
+    /// Whom it counts for while it is kept.
+    kept: Option<String>,
+    /// How many of its last requests in a row were refused.
+    refused: u8,
 }
 
 #[derive(Default)]
@@ -64,13 +85,16 @@ struct Seats {
     /// Whose connections are at work, and how many each caller has among them.
     at_work: BTreeMap<IdleSince, String>,
     at_work_for: HashMap<String, usize>,
+    /// How many are kept, and how many for each who has some.
+    kept: usize,
+    kept_for: HashMap<String, usize>,
 }
 
 impl Seats {
     fn place(&mut self, seat: &mut Seat, whole: &Arc<Mutex<Seat>>, idle: Instant) -> IdleSince {
         self.leave(seat);
         self.steps += 1;
-        let at = (idle, self.steps);
+        let at = (seat.refused < REFUSED_IN_A_ROW, idle, self.steps);
         self.waiting.insert(at, whole.clone());
         seat.at = Some(at);
         at
@@ -79,21 +103,28 @@ impl Seats {
     fn leave(&mut self, seat: &mut Seat) {
         if let Some(before) = seat.at.take() {
             self.waiting.remove(&before);
-            let whose = self.at_work.remove(&before);
-            self.one_less(whose);
+            if let Some(whose) = self.at_work.remove(&before) {
+                one_less(&mut self.at_work_for, &whose);
+            }
+        }
+        if let Some(whose) = seat.kept.take() {
+            self.kept -= 1;
+            one_less(&mut self.kept_for, &whose);
         }
     }
 
-    fn one_less(&mut self, whose: Option<String>) {
-        let Some(whose) = whose else {
+    /// Takes a connection from those that may be closed, if there is room among
+    /// those that are kept. Else it stays where it is, as idle as before.
+    fn keep(&mut self, seat: &mut Seat, whose: &str, most: usize) {
+        let (all, each) = kept_bounds(most);
+        let theirs = self.kept_for.get(whose).copied().unwrap_or(0);
+        if self.kept >= all || theirs >= each {
             return;
-        };
-        if let Some(theirs) = self.at_work_for.get_mut(&whose) {
-            *theirs -= 1;
-            if *theirs == 0 {
-                self.at_work_for.remove(&whose);
-            }
         }
+        self.leave(seat);
+        seat.kept = Some(whose.to_string());
+        self.kept += 1;
+        self.kept_for.insert(whose.to_string(), theirs + 1);
     }
 
     /// Lets a connection be at work until then. When too many are, it is idle.
@@ -110,10 +141,11 @@ impl Seats {
         while self
             .at_work
             .first_key_value()
-            .is_some_and(|(at, _)| at.0 <= now)
+            .is_some_and(|(at, _)| at.1 <= now)
         {
-            let over = self.at_work.pop_first();
-            self.one_less(over.map(|(_, whose)| whose));
+            if let Some((_, whose)) = self.at_work.pop_first() {
+                one_less(&mut self.at_work_for, &whose);
+            }
         }
         let theirs = self.at_work_for.get(&work.whose).copied().unwrap_or(0);
         if theirs == AT_WORK_EACH || self.at_work.len() >= most / 2 {
@@ -125,6 +157,15 @@ impl Seats {
         self.at_work.insert(at, work.whose.clone());
         self.at_work_for.insert(work.whose.clone(), theirs + 1);
         seat.work = Some(Work { moved: 0, ..work });
+    }
+}
+
+fn one_less(among: &mut HashMap<String, usize>, whose: &str) {
+    if let Some(theirs) = among.get_mut(whose) {
+        *theirs -= 1;
+        if *theirs == 0 {
+            among.remove(whose);
+        }
     }
 }
 
@@ -200,16 +241,20 @@ impl Place {
         }
     }
 
-    /// The same, but it is not to be closed at all.
-    fn keep(&self) {
+    /// The same, but it is not to be closed at all, if there is room for it among
+    /// those that are kept.
+    fn keep(&self, whose: &str) {
         let mut seat = locked(&self.seat);
         seat.work = None;
-        locked(&self.room.seats).leave(&mut seat);
+        if !seat.closed {
+            locked(&self.room.seats).keep(&mut seat, whose, self.room.most);
+        }
     }
 
     fn works(&self, whose: &str, lasts: Duration) {
         let mut seat = locked(&self.seat);
         if !seat.closed {
+            seat.refused = 0;
             let whose = whose.to_string();
             self.go_on(&mut seat, Work { whose, moved: 0 }, lasts);
         }
@@ -221,11 +266,15 @@ impl Place {
     }
 
     /// The request is answered. Who was at work is so while the answer goes out.
-    fn answered(&self) {
+    fn answered(&self, refused: bool) {
         let mut seat = locked(&self.seat);
         match seat.work.take().filter(|_| !seat.closed) {
             Some(work) => self.go_on(&mut seat, work, AT_WORK),
             None => {
+                seat.refused = match refused {
+                    true => seat.refused.saturating_add(1),
+                    false => 0,
+                };
                 drop(seat);
                 self.step();
             }
@@ -236,7 +285,7 @@ impl Place {
     fn moved(&self, bytes: usize) {
         let mut seat = locked(&self.seat);
         let long = Instant::now() + LONG_ENOUGH;
-        let idle_soon = !seat.closed && seat.at.is_some_and(|at| at.0 < long);
+        let idle_soon = !seat.closed && seat.at.is_some_and(|at| at.1 < long);
         let Some(work) = &mut seat.work else {
             return;
         };
@@ -255,9 +304,14 @@ impl Place {
     }
 
     fn leave(&self) {
-        self.keep();
-        locked(&self.seat).closed = true;
-        locked(&self.room.seats).taken -= 1;
+        {
+            let mut seat = locked(&self.seat);
+            seat.closed = true;
+            seat.work = None;
+            let mut seats = locked(&self.room.seats);
+            seats.leave(&mut seat);
+            seats.taken -= 1;
+        }
         self.room.left.notify_one();
     }
 }
@@ -287,14 +341,22 @@ impl Peer {
         self.place.works(whose, longest + AT_WORK);
     }
 
-    /// The request is answered.
-    pub(crate) fn answered(&self) {
-        self.place.answered();
+    /// Whether the server has no place left and the connection was refused again
+    /// and again, so that it may wait while others are answered.
+    pub(crate) fn crowds(&self) -> bool {
+        let refused = locked(&self.place.seat).refused;
+        refused >= REFUSED_IN_A_ROW && self.place.room.over(self.place.room.most - 1)
     }
 
-    /// The connection is not closed for a new one until its next step.
-    pub(crate) fn keep(&self) {
-        self.place.keep();
+    /// The request is answered, and whether it was refused.
+    pub(crate) fn answered(&self, refused: bool) {
+        self.place.answered(refused);
+    }
+
+    /// The connection waits for an ending: it is not closed for a new one until its
+    /// next step, unless so many are kept already, in all or for `whose`.
+    pub(crate) fn keep(&self, whose: &str) {
+        self.place.keep(whose);
     }
 }
 
@@ -412,7 +474,8 @@ fn seats() -> usize {
 }
 
 /// Accepts connections and keeps a bounded number of them. When there is no
-/// place for one more, the one that is idle for longest is closed for it.
+/// place for one more, the one that is idle for longest is closed for it, of
+/// those refused again and again first.
 pub struct Listener {
     tcp: TcpListener,
     room: Arc<Room>,
@@ -474,7 +537,7 @@ impl axum::serve::Listener for Listener {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::extract::ConnectInfo;
+    use axum::extract::{ConnectInfo, Path};
     use axum::routing::get;
     use axum::Router;
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -499,7 +562,7 @@ mod tests {
         let address = axum::serve::Listener::local_addr(&listener).expect("an address");
         let room = listener.room.clone();
         let kept = |ConnectInfo(peer): ConnectInfo<Peer>| async move {
-            peer.keep();
+            peer.keep("an org");
             tokio::time::sleep(Duration::from_millis(700)).await;
             "kept"
         };
@@ -531,5 +594,107 @@ mod tests {
         let first = silent[0].read(&mut byte);
         let first = tokio::time::timeout(Duration::from_secs(2), first).await;
         assert!(matches!(first, Ok(Ok(0) | Err(_))));
+    }
+
+    /// Six places: one connection that says nothing more, then one refused twice.
+    /// For whoever comes next the refused one goes first, although it was idle
+    /// for a shorter time.
+    #[tokio::test]
+    async fn a_connection_refused_twice_is_closed_before_one_idle_for_longer() {
+        let listener =
+            Listener::with("127.0.0.1:0".parse().expect("an address"), 6, 0).expect("binds");
+        let address = axum::serve::Listener::local_addr(&listener).expect("an address");
+        let refused = |ConnectInfo(peer): ConnectInfo<Peer>| async move {
+            peer.step();
+            peer.answered(true);
+            "refused"
+        };
+        let app = Router::new()
+            .route("/", get(|| async { "served" }))
+            .route("/refused", get(refused));
+        let service = app.into_make_service_with_connect_info::<Peer>();
+        tokio::spawn(async move { axum::serve(listener, service).await });
+        let mut silent = Vec::new();
+        for _ in 0..4 {
+            let mut stream = TcpStream::connect(address).await.expect("connects");
+            stream.write_all(&HEAD[..9]).await.expect("sends");
+            silent.push(stream);
+        }
+        let mut twice = TcpStream::connect(address).await.expect("connects");
+        let head = "GET /refused HTTP/1.1\r\nhost: x\r\n\r\n";
+        let mut some = [0; 512];
+        for _ in 0..2 {
+            twice.write_all(head.as_bytes()).await.expect("sends");
+            assert!(twice.read(&mut some).await.expect("answers") > 0);
+        }
+        let last = TcpStream::connect(address).await.expect("connects");
+        assert!(asked(address, "/").await.ends_with("served"));
+        let closed = tokio::time::timeout(Duration::from_secs(2), twice.read(&mut some)).await;
+        assert!(matches!(closed, Ok(Ok(0) | Err(_))));
+        let still = tokio::time::timeout(Duration::from_millis(200), silent[0].read(&mut some));
+        assert!(still.await.is_err());
+        drop(last);
+    }
+
+    #[tokio::test]
+    async fn only_who_is_refused_twice_crowds_a_server_and_only_a_full_one() {
+        let listener =
+            Listener::with("127.0.0.1:0".parse().expect("an address"), 6, 0).expect("binds");
+        let address = axum::serve::Listener::local_addr(&listener).expect("an address");
+        let place = Place::new(&listener.room);
+        let peer = Peer { address, place };
+        peer.step();
+        peer.answered(true);
+        let _others: Vec<Place> = (0..5).map(|_| Place::new(&listener.room)).collect();
+        assert!(!peer.crowds(), "once");
+        peer.step();
+        peer.answered(true);
+        assert!(peer.crowds());
+        peer.step();
+        peer.works("a person");
+        assert!(!peer.crowds(), "let in");
+    }
+
+    /// Of 64 places eight may be kept, and four for one. Six of each of three
+    /// wait for an ending while a crowd takes every place.
+    #[tokio::test]
+    async fn only_so_many_who_wait_for_an_ending_are_kept() {
+        assert_eq!(kept_bounds(SEATS), (512, 64));
+        let listener =
+            Listener::with("127.0.0.1:0".parse().expect("an address"), 64, 0).expect("binds");
+        let address = axum::serve::Listener::local_addr(&listener).expect("an address");
+        assert_eq!(kept_bounds(listener.room.most), (8, 4));
+        let kept = |ConnectInfo(peer): ConnectInfo<Peer>, Path(whose): Path<String>| async move {
+            peer.keep(&whose);
+            tokio::time::sleep(Duration::from_millis(900)).await;
+            "kept"
+        };
+        let app = Router::new().route("/kept/{whose}", get(kept));
+        let service = app.into_make_service_with_connect_info::<Peer>();
+        tokio::spawn(async move { axum::serve(listener, service).await });
+        let mut waiting = Vec::new();
+        for whose in ["a", "b", "c"] {
+            for _ in 0..6 {
+                let path = format!("/kept/{whose}");
+                waiting.push((
+                    whose,
+                    tokio::spawn(async move { asked(address, &path).await }),
+                ));
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let mut silent = Vec::new();
+        for _ in 0..200 {
+            let mut stream = TcpStream::connect(address).await.expect("connects");
+            stream.write_all(&HEAD[..9]).await.expect("sends");
+            silent.push(stream);
+        }
+        let mut served = HashMap::new();
+        for (whose, one) in waiting {
+            if one.await.expect("answers").ends_with("kept") {
+                *served.entry(whose).or_insert(0) += 1;
+            }
+        }
+        assert_eq!(served, HashMap::from([("a", 4), ("b", 4)]));
     }
 }

@@ -1065,7 +1065,7 @@
         ],
         "responses": {
           "204": {
-            "description": "the chain or the grant is revoked",
+            "description": "the sign-in chain, or the project token and every token made with it, is revoked",
             "headers": {
               "Deprecation": {
                 "$ref": "#/components/headers/Deprecation"
