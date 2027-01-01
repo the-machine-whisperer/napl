@@ -1,6 +1,8 @@
 import {createHash} from 'node:crypto'
-import {appendFileSync, existsSync, lstatSync, readdirSync, readFileSync, rmSync} from 'node:fs'
+import {appendFileSync, existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, rmSync} from 'node:fs'
 import {join, relative} from 'node:path'
+import {ranOutOfTime} from './migrate-processes.ts'
+import {differences} from './retention-erasure-lib.ts'
 import {
   copy,
   headOf,
@@ -25,6 +27,9 @@ export type Check =
   | 'fsck'
   | 'history'
   | 'restamp'
+  | 'beside-store'
+  | 'prompt-path'
+  | 'out-of-time'
   | 'contract-version-changed'
   | 'source-changed'
   | 'second-run'
@@ -58,6 +63,62 @@ export function digest(root: string, skip: string[] = []): string {
   return createHash('sha256')
     .update(JSON.stringify([...tree(root, skip)]))
     .digest('hex')
+}
+
+export const FIRST_WRITE = {command: 'napl recover', mayChangeBelowNapl: ['store/', 'requires.json']}
+const NOT_SOURCES = ['.napl', '.git', 'node_modules', 'target']
+
+function beside(workspace: string): Map<string, Buffer> {
+  const root = join(workspace, '.napl')
+  const found = new Map<string, Buffer>()
+  const walk = (path: string): void => {
+    const name = relative(root, path)
+    if (!existsSync(path) || FIRST_WRITE.mayChangeBelowNapl.some((one) => one === name || one === `${name}/`)) return
+    const stat = lstatSync(path)
+    if (stat.isDirectory()) {
+      found.set(`${name}/`, Buffer.alloc(0))
+      for (const below of readdirSync(path)) walk(join(path, below))
+      return
+    }
+    found.set(name, stat.isSymbolicLink() ? Buffer.from(readlinkSync(path)) : readFileSync(path))
+  }
+  walk(root)
+  return found
+}
+
+function prompts(workspace: string): Map<string, string> {
+  const found = new Map<string, string>()
+  const walk = (path: string): void => {
+    for (const entry of readdirSync(path, {withFileTypes: true})) {
+      const below = join(path, entry.name)
+      if (entry.isDirectory()) {
+        if (!NOT_SOURCES.includes(entry.name)) walk(below)
+        continue
+      }
+      if (!entry.name.endsWith('.napl')) continue
+      const front = /^---\n([\s\S]*?)\n---/.exec(readFileSync(below, 'utf8'))?.[1] ?? ''
+      const module = /^module:[ \t]*(\S+)[ \t]*$/m.exec(front)?.[1]
+      if (module) found.set(module, relative(workspace, below))
+    }
+  }
+  walk(workspace)
+  return found
+}
+
+async function promptPaths(context: Context, workspace: string) {
+  const declared = prompts(workspace)
+  const snapshot = await show(context.run, context.napl, workspace, headOf(workspace))
+  const entries = await Promise.all(
+    list(snapshot['states']).map(async (entry) => {
+      const module = text(record(entry)['module'])
+      const wanted = declared.get(module)
+      if (!wanted) return undefined
+      const state = await show(context.run, context.napl, workspace, text(record(entry)['state']))
+      return {module, wanted, read: text(state['promptPath'])}
+    }),
+  )
+  const checked = entries.filter((one) => one !== undefined)
+  return {checked: checked.length, wrong: checked.filter((one) => one.read !== one.wanted)}
 }
 
 const code = (workspace: string) => digest(workspace, ['.napl', '.git'])
@@ -149,7 +210,9 @@ export async function battery(context: Context, source: string, label: string): 
     history: log.stdout,
     code: code(base),
     objects: objects(base),
+    beside: beside(base),
   }
+  let promptsChecked = 0
   if (!pending.get(edited.name)?.includes('source-changed'))
     throw new Error(`setup: the edited module ${edited.name} is not source-changed before the migration`)
   const misses: Miss[] = []
@@ -186,6 +249,26 @@ export async function battery(context: Context, source: string, label: string): 
 
   const equal = async (how: string, workspace: string) => {
     const say = (check: Check, what: string) => misses.push(miss(check, `${label} ${how}: ${what}`))
+    const moved = differences(before.beside, beside(workspace))
+    if (moved.length > 0)
+      say(
+        'beside-store',
+        `${moved.length} entries below .napl beside store/ and the pin differ from the copy before, first ${moved.slice(0, 3).join(', ')}`,
+      )
+    try {
+      const paths = await promptPaths(context, workspace)
+      promptsChecked = Math.max(promptsChecked, paths.checked)
+      const [wrong] = paths.wrong
+      if (wrong)
+        say(
+          'prompt-path',
+          `${paths.wrong.length} of ${paths.checked} states do not name their module's prompt; ${wrong.module} reads ${wrong.read || 'none'} for ${wrong.wanted}`,
+        )
+      if (paths.checked === 0) say('prompt-path', 'no state of the head has a prompt to be compared with')
+    } catch (error) {
+      if (ranOutOfTime(error)) throw error
+      say('prompt-path', `the states cannot be read: ${error instanceof Error ? error.message.slice(0, 300) : ''}`)
+    }
     const snapshot = await reading(context, workspace, ['show', headOf(workspace)])
     const contract = record(snapshot.body['body'])['contractVersion']
     if (contract !== 5) say('contract', `the head snapshot records contract ${String(contract)}`)
@@ -216,6 +299,7 @@ export async function battery(context: Context, source: string, label: string): 
         )
       return count
     } catch (error) {
+      if (ranOutOfTime(error)) throw error
       say('restamp', `the states cannot be read: ${error instanceof Error ? error.message.slice(0, 300) : ''}`)
       return undefined
     }
@@ -252,6 +336,8 @@ export async function battery(context: Context, source: string, label: string): 
       pendingBefore: measuredPending,
       historyEntries: list(JSON.parse(before.history)).length,
       objects: before.objects.size,
+      besideStore: before.beside.size,
+      promptPaths: promptsChecked,
     },
   }
 }

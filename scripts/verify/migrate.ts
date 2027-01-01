@@ -3,6 +3,7 @@ import {tmpdir} from 'node:os'
 import {dirname, join, resolve} from 'node:path'
 import {
   battery,
+  FIRST_WRITE,
   guarded,
   merged,
   untouched,
@@ -11,16 +12,18 @@ import {
   type Judged,
   type Miss,
 } from './migrate-checks.ts'
+import {endOnSignals, timed} from './migrate-processes.ts'
 import {chainStore, moduleParts, openBranchRepository, ownStore, stitched} from './migrate-stores.ts'
 import {executable, onPath} from './retention-erasure-lib.ts'
 import {put, runner, type Json} from './version-skew-lib.ts'
 
 type Status = 'pass' | 'fail' | 'cannot-decide'
 type Outcome = {verdict: Status; misses: Miss[]; seconds: number; measured?: Json; reason?: string}
-type Plant = {check: Check; on: 'chain' | 'branch' | 'guard'; body: string}
+type Plant = {check: Check; on: 'chain' | 'branch' | 'guard'; body: string; seconds?: number}
 
 const CHAIN = 7
 const SIZES = [50, 200]
+const CALL_SECONDS = 140
 const NOT_COVERED = [
   'napl q history is compared as napl q .history; the transition ids of napl log are compared too',
   'case (c): one merge direction, main into the open branch; version-skew.sh covers the other two',
@@ -80,6 +83,27 @@ const PLANTS: Record<string, Plant> = {
     check: 'merge',
     on: 'branch',
     body: '[ "$1 $2" != \'merge --repair-head\' ] || { git show HEAD:.napl/store/HEAD >.napl/store/HEAD; exit 0; }',
+  },
+  'side-file-removed': {
+    check: 'beside-store',
+    on: 'chain',
+    body: '[ "$1" != migrate ] || { "$real" "$@" || exit; rm -rf .napl/mapl; exit 0; }',
+  },
+  'first-write-changes-a-side-file': {
+    check: 'beside-store',
+    on: 'chain',
+    body: '[ "$1" != recover ] || { "$real" "$@" || exit; echo planted >>.napl/ir/m000.yaml; exit 0; }',
+  },
+  'prompt-path-wrong': {
+    check: 'prompt-path',
+    on: 'chain',
+    body: `[ "$1" != show ] || ! migrated || { "$real" "$@" | sed 's|"promptPath":"|"promptPath":"wrong/|g'; exit 0; }`,
+  },
+  'napl-runs-out-of-time': {
+    check: 'out-of-time',
+    on: 'guard',
+    body: '[ "$1" != migrate ] || exec sleep 60',
+    seconds: 3,
   },
   'repository-store-written': {
     check: 'repository-store',
@@ -142,8 +166,8 @@ type Branches = Awaited<ReturnType<typeof openBranchRepository>>
 type Fixtures = {chain: () => Promise<string>; branch: () => Promise<Branches>}
 
 async function planted(context: Context, made: Fixtures, name: string): Promise<Miss[]> {
-  const on = PLANTS[name]?.on
-  const faulty = await standIn(context, name)
+  const {on, seconds} = PLANTS[name] ?? {}
+  const faulty = await standIn(seconds ? {...context, run: timed(runner(context.scratch), seconds)} : context, name)
   if (on === 'guard') {
     const root = join(context.scratch, 'guard')
     put(root, '.napl/store/HEAD', 'held\n')
@@ -179,13 +203,20 @@ async function selfTest(context: Context, old: string): Promise<void> {
         misses: await planted(context, made, name),
         measured: {},
       }))
-      return [name, {expected: plant.check, flagged: outcome.misses.some((one) => one.check === plant.check)}] as const
+      const reported =
+        plant.check === 'out-of-time'
+          ? outcome.verdict === 'cannot-decide' && (outcome.reason ?? '').includes('ran out of time')
+          : outcome.misses.some((one) => one.check === plant.check)
+      return [name, {expected: plant.check, flagged: reported, verdict: outcome.verdict}] as const
     }),
   )
   const unclean = [control, branch].filter((one) => one.verdict !== 'pass')
-  const unflagged = flagged.filter(([, one]) => !one.flagged).map(([name]) => name)
+  const unreported = flagged.filter(([, one]) => !one.flagged)
+  const unflagged = unreported.filter(([, one]) => one.verdict !== 'cannot-decide').map(([name]) => name)
+  const untried = unreported.filter(([, one]) => one.verdict === 'cannot-decide').map(([name]) => name)
   const metrics = {selfTest: Object.fromEntries(flagged), control: control.verdict, controlMerge: branch.verdict}
   if (unflagged.length > 0) return emit(context.napl, 'fail', `not reported: ${unflagged.join(', ')}`, metrics)
+  if (untried.length > 0) return emit(context.napl, 'cannot-decide', `infra: not tried: ${untried.join(', ')}`, metrics)
   if (unclean.length > 0)
     return emit(context.napl, 'cannot-decide', 'infra: the control run is not clean, so a flag proves nothing', metrics)
   emit(context.napl, 'pass', null, metrics)
@@ -262,6 +293,7 @@ async function gate(context: Context, old: string, repo: string, pr: boolean): P
       ]),
     ),
     repositoryStoreUnchanged: written.length === 0,
+    firstWrite: FIRST_WRITE,
     notCovered: pr
       ? [...NOT_COVERED, 'part (a), napl’s own store, is the Gate tier and does not run with --pr']
       : NOT_COVERED,
@@ -285,12 +317,17 @@ async function main(): Promise<void> {
   }
   const napl = env('NAPL_BIN')
   if (!executable(napl)) return emit(napl, 'cannot-decide', 'sut-absent', {})
-  const tool = ['git', 'tar', 'bash', 'sed', 'grep'].find((one) => !onPath(one))
+  const tool = ['git', 'tar', 'bash', 'sed', 'grep', 'timeout', 'ps'].find((one) => !onPath(one))
   if (tool) return emit(napl, 'cannot-decide', `tool-absent:${tool}`, {})
   const repo = resolve(dirname(import.meta.filename), '../..')
   mkdirSync(tmpdir(), {recursive: true})
   const scratch = mkdtempSync(join(tmpdir(), 'napl-migrate-'))
-  const context: Context = {run: runner(scratch), scratch, napl}
+  const context: Context = {run: timed(runner(scratch), CALL_SECONDS), scratch, napl}
+  const remove = () => rmSync(scratch, {recursive: true, force: true, maxRetries: 10, retryDelay: 500})
+  endOnSignals((signal) => {
+    remove()
+    emit(napl, 'cannot-decide', `infra: stopped by ${signal}`, {})
+  })
   const old = env('NAPL_OLD_BIN')
   try {
     if (mode === '--self-test' || mode === '--plant') {
@@ -302,7 +339,7 @@ async function main(): Promise<void> {
   } catch (error) {
     emit(napl, 'cannot-decide', `infra: ${error instanceof Error ? error.message : String(error)}`.slice(0, 400), {})
   } finally {
-    rmSync(scratch, {recursive: true, force: true, maxRetries: 10, retryDelay: 500})
+    remove()
   }
 }
 

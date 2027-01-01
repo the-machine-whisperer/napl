@@ -94,6 +94,8 @@ export async function chainStore(context: Context, old: string, size: number): P
   const report = await must(context.run, old, ['commit'], workspace)
   if (report.body['installed'] !== size) throw new Error(`setup: ${report.stdout.slice(0, 300)}`)
   for (const name of names.slice(0, 2)) await land(context.run, old, workspace, name, secondBody(name))
+  put(workspace, '.napl/mapl/m000.mapl', 'a margin note of the rig\n')
+  put(workspace, '.napl/ir/m000.yaml', 'note: of the rig\n')
   rmSync(join(workspace, PIN), {force: true})
   return workspace
 }

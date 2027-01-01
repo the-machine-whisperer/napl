@@ -155,6 +155,40 @@ export async function recordsWorkspace(run: Run, scratch: string, napl: string):
   return workspace
 }
 
+function moduleWith(workspace: string, name: string, deps: string[], sentence: string): void {
+  put(
+    workspace,
+    `crates/${name}/${name}.napl`,
+    `---\nmodule: ${name}\ndeps: [${deps.join(', ')}]\ntargets: [rust]\n---\n## Use\n${sentence}\n`,
+  )
+  put(workspace, `crates/${name}/Cargo.toml`, '[package]\n')
+}
+
+export async function pendingWorkspace(run: Run, scratch: string, napl: string): Promise<string> {
+  const workspace = join(scratch, 'pending')
+  mkdirSync(workspace, {recursive: true})
+  await must(run, 'git', ['init', '-q', '-b', 'main'], workspace)
+  await must(run, napl, ['init'], workspace)
+  const setup: Setup = {run, scratch, napl, workspace}
+  moduleWith(workspace, 'base', [], 'Say hello.')
+  moduleWith(workspace, 'consumer', ['base'], 'Use the greeting.')
+  moduleWith(workspace, 'edited', [], 'Count to one.')
+  moduleWith(workspace, 'touched', [], 'Count to two.')
+  await landed(setup, 'base', 'pub fn greet() -> u8 { 1 }\n', 'pending-base-1')
+  await landed(setup, 'consumer', 'pub fn shout() {}\n', 'pending-consumer')
+  await landed(setup, 'edited', 'pub fn one() {}\n', 'pending-edited')
+  await landed(setup, 'touched', 'pub fn two() {}\n', 'pending-touched')
+  await landed(setup, 'base', 'pub fn greet(loud: bool) -> u16 { 2 }\n', 'pending-base-2')
+  moduleWith(workspace, 'edited', [], 'Count to one.\n\n:::docs\nOne is enough.\n:::')
+  const added = await must(run, napl, ['add', 'crates/edited/edited.napl'], workspace)
+  await must(run, napl, ['commit', '--staged', text(added.body['record'])], workspace)
+  await landed(setup, 'touched', 'pub fn two() {}\npub fn extra() {}\n', 'pending-touched-2')
+  const pending = await must(run, napl, ['q', '--shareable', '.state.pending'], workspace)
+  if (pending.stdout.trim() !== '["consumer"]')
+    throw new Error(`setup: the pending store reads ${pending.stdout.trim().slice(0, 200)} as pending, not consumer`)
+  return workspace
+}
+
 export async function wholeClaimWorkspace(run: Run, scratch: string, napl: string): Promise<string> {
   const workspace = join(scratch, 'whole')
   mkdirSync(workspace, {recursive: true})

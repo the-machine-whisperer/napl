@@ -1,6 +1,7 @@
-import {spawn, type ChildProcess} from 'node:child_process'
+import {spawn, spawnSync, type ChildProcess} from 'node:child_process'
 import {createServer, type Server} from 'node:http'
 import {join} from 'node:path'
+import {atSignal} from './migrate-processes.ts'
 import {freePort} from './retention-erasure-db.ts'
 import {must, type Run} from './version-skew-lib.ts'
 
@@ -9,6 +10,8 @@ export type Hosted = {
   provision: (project: string) => Promise<string>
   stop: () => Promise<void>
 }
+
+const IDLE_MILLISECONDS = 600_000
 
 async function listen(server: Server): Promise<number> {
   return new Promise((resolve) =>
@@ -57,12 +60,16 @@ export async function serve(run: Run, scratch: string, api: string): Promise<Hos
   const data = join(scratch, 'pg')
   const port = await freePort()
   const s3 = objectStore()
+  s3.keepAliveTimeout = IDLE_MILLISECONDS
   let child: ChildProcess | undefined
+  const halt = ['-D', data, '-m', 'immediate', 'stop']
+  const release = atSignal(() => spawnSync('pg_ctl', halt, {stdio: 'ignore'}))
   const stop = async () => {
     child?.kill('SIGKILL')
     s3.closeAllConnections()
     s3.close()
-    await run('pg_ctl', ['-D', data, '-m', 'immediate', 'stop'], scratch)
+    await run('pg_ctl', halt, scratch)
+    release()
   }
   try {
     await must(run, 'initdb', ['-D', data, '-U', 'napl', '--auth=trust', '--no-sync'], scratch)
