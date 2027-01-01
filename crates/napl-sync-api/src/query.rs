@@ -4,6 +4,7 @@ use crate::records::{self, Records};
 use crate::refname::{parse_ref, RefKind};
 use crate::server::App;
 use crate::wire::{ref_name_invalid, unavailable, usage, SyncError};
+use napl::store_view::ObjectSource as _;
 use napl_store::store_hash::{
     canonical_json, envelope_bytes, object_name, verify_object, ObjectKind,
 };
@@ -983,6 +984,37 @@ fn failed(error: napl::error::CompilerError) -> (i32, String) {
     (napl::error::outcome_exit_code(error.code), error.detail)
 }
 
+/// A transition names the state it installed by the name the store gives it, and
+/// not by the one the copy laid down here gives it, so the reasons of a pending
+/// module are read under the stored name.
+fn stored_reasons(
+    dir: &Path,
+    renamed: &Map<String, Value>,
+    state: &mut Value,
+) -> napl::error::Result<()> {
+    let store = napl::disk::open(dir);
+    let Some(head) = store.head()? else {
+        return Ok(());
+    };
+    let stored = renamed.get(&head).and_then(Value::as_str).unwrap_or(&head);
+    let states = napl::compile::head_states(&store, Some(stored))?;
+    let installs = napl::compile::install_index(&store, Some(stored))?;
+    let sources = napl::scrub::sources(dir)?;
+    let target = napl::target::builtin_target(state["target"].as_str().unwrap_or_default())?;
+    let rows = state["modules"].as_array_mut().into_iter().flatten();
+    for row in rows.filter(|row| row["pending"] == true && row.get("kind").is_none()) {
+        let module = row["module"].as_str().unwrap_or_default().to_string();
+        let frontier = BTreeSet::from([module.clone()]);
+        let verdict = napl::compile::verdict(
+            &store, &sources, &target, &module, &states, &installs, &frontier, false,
+        )?;
+        let (reason, reasons, _) = verdict.json_fields(true);
+        row["pendingReason"] = reason;
+        row["pendingReasons"] = reasons;
+    }
+    Ok(())
+}
+
 fn document_of(dir: &Path) -> Result<(Value, Map<String, Value>), (i32, String)> {
     let map: Value = std::fs::read(dir.join(MAP_FILE))
         .ok()
@@ -995,13 +1027,10 @@ fn document_of(dir: &Path) -> Result<(Value, Map<String, Value>), (i32, String)>
             .unwrap_or_default()
     };
     let (renamed, promised) = (object("renamed"), object("promised"));
-    let mut document = napl::document::build_document_standing_in(
-        dir,
-        false,
-        napl::records::Audience::Shared,
-        &promised.keys().cloned().collect(),
-    )
-    .map_err(failed)?;
+    let mut document =
+        napl::document::build_document_for(dir, false, napl::records::Audience::Shared)
+            .map_err(failed)?;
+    stored_reasons(dir, &renamed, &mut document["state"]).map_err(failed)?;
     document["state"]["awaitingDirection"] =
         Value::Array(napl::verdicts::awaiting_on_spec(dir).map_err(failed)?);
     restore(&mut document, &renamed);

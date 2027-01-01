@@ -63,18 +63,6 @@ pub fn build_document_for(
     working_tree: bool,
     audience: Audience,
 ) -> Result<Value> {
-    build_document_standing_in(workspace, working_tree, audience, &BTreeSet::new())
-}
-
-/// [`build_document_for`] over a copy that holds a stand-in at each path of
-/// `stand_ins` instead of the file. A stand-in has no line count to give, so a
-/// whole-file claim on such a path keeps the bounds it recorded.
-pub fn build_document_standing_in(
-    workspace: &Path,
-    working_tree: bool,
-    audience: Audience,
-    stand_ins: &BTreeSet<String>,
-) -> Result<Value> {
     let store = disk::open(workspace);
     let head = store.head()?;
     let sources = discover_sources(workspace)?;
@@ -120,7 +108,6 @@ pub fn build_document_standing_in(
             recorded.as_ref(),
             pending.contains(name),
             working_tree,
-            stand_ins,
         )?);
     }
 
@@ -154,7 +141,6 @@ fn build_module(
     recorded: Option<&Recorded>,
     pending: bool,
     working_tree: bool,
-    stand_ins: &BTreeSet<String>,
 ) -> Result<Value> {
     let prompt_path = source.map(|s| s.path.clone());
     let deps = source.map(|s| s.deps.clone()).unwrap_or_default();
@@ -183,7 +169,7 @@ fn build_module(
         attribution::resolve_whole(
             record,
             body.lines().count() as u32,
-            &served_file_lines(workspace, store, state, working_tree, stand_ins)?,
+            &served_file_lines(workspace, store, state, working_tree)?,
         );
     }
     let (docs, preamble) = if working_tree {
@@ -808,15 +794,13 @@ fn ranges_intersect(a_start: u32, a_end: u32, b_start: u32, b_end: u32) -> bool 
 ///
 /// A whole-file claim is resolved against the bytes the reader serves: the
 /// committed blob for a committed read, the working-tree file for a working-tree
-/// read. A file the reader cannot read, or holds only a stand-in for,
-/// contributes nothing, so the claim keeps its recorded bounds rather than being
-/// handed invented ones.
+/// read. A file the reader cannot read contributes nothing, so the claim keeps
+/// its recorded bounds rather than being handed invented ones.
 fn served_file_lines(
     workspace: &Path,
     store: &Store,
     state: Option<&ModuleState>,
     working_tree: bool,
-    stand_ins: &BTreeSet<String>,
 ) -> Result<BTreeMap<String, u32>> {
     let mut out: BTreeMap<String, u32> = BTreeMap::new();
     let Some(state) = state else {
@@ -826,9 +810,6 @@ fn served_file_lines(
         return Ok(out);
     }
     for (path, (blob, _mode)) in crate::store_view::flatten_tree(store, &state.output_tree)? {
-        if stand_ins.contains(&path) {
-            continue;
-        }
         let committed = get_blob(store, &blob)?;
         let bytes = if working_tree {
             std::fs::read(workspace.join(&path)).unwrap_or(committed)
