@@ -106,6 +106,12 @@ With `"preToolGate": "commit"` in the [team policy](/docs/teams), a harness that
 stops an agent's `git commit` or `git push` while a prompt is unrecorded. It is off by
 default. The check reads only recent records; `napl precommit` reads everything and counts.
 
+It also looks inside `sh -c`, `bash -c`, `zsh -c`, `dash -c`, `pwsh -Command`,
+`powershell -Command`, `cmd /c` and `cmd /k`, whether the agent runs a POSIX shell or
+PowerShell. It does not read a command held in a variable, `-EncodedCommand`, a script file or
+`-File`, a PowerShell script block, or a `pwsh` or `powershell` call without `-Command`. Inside
+`sh -c` and its like, git has to be written `git`, not `git.exe`.
+
 `napl status` prints the same answers, under the field names above, for the harnesses set up
 in your project, with `installed` saying whether the hook file still runs all of napl's hooks.
 `napl status --human` puts them in a table.

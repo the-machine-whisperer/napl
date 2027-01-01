@@ -134,7 +134,8 @@ pub fn refusal(call: &Call) -> io::Result<Option<String>> {
         || PathBuf::from(call.cwd),
         |dir| Path::new(call.cwd).join(dir),
     );
-    let roots: BTreeSet<PathBuf> = read(&script, &start, call.home)
+    let found: BTreeSet<PathBuf> = read(&script, &start, call.home).into_iter().collect();
+    let roots: BTreeSet<PathBuf> = found
         .iter()
         .filter_map(|dir| std::fs::canonicalize(dir).ok())
         .filter_map(|dir| find_workspace_root(&dir))
