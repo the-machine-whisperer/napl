@@ -1,5 +1,5 @@
 use crate::auth::Role;
-use crate::cas::{current_ref, stored_policy, CasContext, CasRequest};
+use crate::cas::{by_name, current_ref, stored_policy, CasContext, CasRequest};
 use crate::db::{db_err, scoped, Db};
 use crate::policy::{self, Candidate, Policy};
 use crate::refname::RefKind;
@@ -29,15 +29,33 @@ with recursive history (hash) as (
     select unnest($3::text[])
     union
     select e.dst from history h
-    join edges e on e.project = $2 and e.src = h.hash and e.role in ('parent', 'event', 'event-parent', 'content')
+    cross join lateral (
+        select x.dst from edges x
+        where x.project = (select $2::text) and x.src = h.hash and x.role in ('parent', 'event', 'event-parent', 'content')
+        offset 0
+    ) e
 )
 insert into spent_approvals (org, project, decision, landing)
 select distinct on (d.hash) $1::text, $2::text, d.hash, coalesce(s.src, 'history') from history h
-join edges l on l.project = $2 and l.dst = h.hash and l.role = 'landing'
-join edges p on p.project = $2 and p.src = l.src and p.role = 'proposal'
-join decisions d on d.project = $2 and d.subject_kind = 'proposal' and d.subject_id = p.dst and d.outcome = 'approved'
-left join edges c on c.project = $2 and c.dst = l.dst and c.role = 'content' and c.src in (select hash from history)
-left join edges s on s.project = $2 and s.dst = c.src and s.role = 'event'
+cross join lateral (
+    select x.src, x.dst from edges x where x.project = (select $2::text) and x.dst = h.hash and x.role = 'landing' offset 0
+) l
+cross join lateral (
+    select x.dst from edges x where x.project = (select $2::text) and x.src = l.src and x.role = 'proposal' offset 0
+) p
+cross join lateral (
+    select y.hash from decisions y
+    where y.project = (select $2::text) and y.subject_kind = 'proposal' and y.subject_id = p.dst and y.outcome = 'approved'
+    offset 0
+) d
+left join lateral (
+    select x.src from edges x
+    where x.project = (select $2::text) and x.dst = l.dst and x.role = 'content' and x.src in (select hash from history)
+    offset 0
+) c on true
+left join lateral (
+    select x.src from edges x where x.project = (select $2::text) and x.dst = c.src and x.role = 'event' offset 0
+) s on true
 order by d.hash, s.src nulls last
 on conflict do nothing";
 
@@ -1000,6 +1018,7 @@ pub async fn spend_history(
     if heads.is_empty() {
         return Ok(());
     }
+    by_name(tx).await?;
     tx.execute(SPEND_HISTORY_SQL, &[&org, &project, &heads])
         .await
         .map_err(db_err)?;

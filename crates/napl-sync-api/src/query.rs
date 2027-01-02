@@ -1,4 +1,5 @@
 use crate::auth::{random_bytes, Caller};
+use crate::cas::by_name;
 use crate::db::{db_err, scoped};
 use crate::records::{self, Records};
 use crate::refname::{parse_ref, RefKind};
@@ -34,29 +35,46 @@ with recursive walk (hash) as (
     select $2::text
     union
     select e.dst from walk w
-    join objects o on o.project = $1 and o.hash = w.hash and o.kind <> 'transition'
-    join edges e on e.project = $1 and e.src = w.hash
+    cross join lateral (
+        select x.dst from edges x where x.project = (select $1::text) and x.src = w.hash offset 0
+    ) e
+    where exists (
+        select 1 from objects o
+        where o.project = (select $1::text) and o.hash = w.hash and o.kind <> 'transition'
+        offset 0
+    )
 )
-select w.hash, o.kind,
-    exists (select 1 from edges c where c.project = $1 and c.dst = w.hash and c.role = 'code'),
-    exists (select 1 from edges c where c.project = $1 and c.dst = w.hash and not c.promisable)
-from walk w left join objects o on o.project = $1 and o.hash = w.hash";
+select w.hash, (select o.kind from objects o where o.project = (select $1::text) and o.hash = w.hash),
+    exists (select 1 from edges c where c.project = (select $1::text) and c.dst = w.hash and c.role = 'code' offset 0),
+    exists (select 1 from edges c where c.project = (select $1::text) and c.dst = w.hash and not c.promisable offset 0)
+from walk w";
 
 const RECORDS_SQL: &str = "
 with recursive walk (hash) as (
     select unnest($2::text[])
     union
     select e.dst from walk w
-    join edges e on e.project = $1 and e.src = w.hash and e.role in ('proposal', 'decision', 'prompt')
+    cross join lateral (
+        select x.dst from edges x
+        where x.project = (select $1::text) and x.src = w.hash and x.role in ('proposal', 'decision', 'prompt')
+        offset 0
+    ) e
 )
-select w.hash from walk w join objects o on o.project = $1 and o.hash = w.hash";
+select w.hash from walk w
+where exists (select 1 from objects o where o.project = (select $1::text) and o.hash = w.hash offset 0)";
 
 const MAX_PLACED_PROPOSALS: i64 = 500;
 const PLACED_SQL: &str = "
-select l.dst, p.dst from edges l
-join edges p on p.project = l.project and p.src = l.src and p.role = 'proposal'
-join objects o on o.project = p.project and o.hash = p.dst
-where l.project = $1 and l.role = 'landing' and l.dst = any($2)
+select l.dst, p.dst from unnest($2::text[]) t (hash)
+cross join lateral (
+    select x.src, x.dst from edges x where x.project = (select $1::text) and x.dst = t.hash and x.role = 'landing' offset 0
+) l
+cross join lateral (
+    select x.dst from edges x where x.project = (select $1::text) and x.src = l.src and x.role = 'proposal' offset 0
+) p
+cross join lateral (
+    select y.created_at from objects y where y.project = (select $1::text) and y.hash = p.dst offset 0
+) o
 order by o.created_at desc, p.dst limit $3";
 
 #[derive(Debug, Clone)]
@@ -137,6 +155,7 @@ async fn closure(
         tx.commit().await.map_err(db_err)?;
         return Ok(Closure::default());
     };
+    by_name(&tx).await?;
     let rows = tx
         .query(CLOSURE_SQL, &[&project, &head])
         .await
