@@ -1,0 +1,3664 @@
+napl-store pack v1 17
+napl-store blob v1 4835
+mod adopt;
+mod darwin;
+#[cfg(target_os = "macos")]
+mod darwin_sys;
+mod decisions;
+mod hooks_gone;
+mod index;
+mod inflate;
+mod outside;
+mod policy;
+mod precommit;
+mod presence;
+mod queue;
+mod spec_gate;
+mod spec_sync;
+mod staged;
+pub mod surfaces;
+mod unattributed;
+
+use serde_json::{json, Value};
+
+use crate::canon::canonical_bytes;
+use crate::cli::CommandSpec;
+use crate::cli::{switch, value, CliResult, FlagSpec, WORKSPACE_FLAG};
+use crate::disk::Store;
+use crate::version::CONTRACT_VERSION;
+
+pub use adopt::adopt;
+pub use darwin::{darwin_facts, parse_arguments, walk_ancestors, Ancestor, Arguments, Chain};
+pub(crate) use decisions::POLICY_RECORD;
+pub use decisions::{
+    approved_principals, auto_refusal, decision_json, judge, judged_approved, policy_subject,
+    proposal_subject, record_policy_decision, undecided_policy, Judge, Subject,
+};
+pub use index::parse_index;
+pub use outside::outside_covers;
+pub use policy::{
+    failure_json, load_policy_file, parse_policy, policy_read, PolicyFailure, POLICY_FILE,
+    POLICY_INVALID_EXIT,
+};
+pub use precommit::undispositioned_refusal;
+pub use presence::{
+    ancestry, elicitation_hooks, environment_pairs, marker_names, probe, refusal,
+    unsupported_system, Facts, Probe, HARNESS_MARKERS, HARNESS_PROCESSES,
+};
+pub use queue::{conduct, pending_items, satisfied, Item};
+pub(crate) use spec_gate::hand_edits;
+pub(crate) use spec_sync::beyond;
+pub use spec_sync::{
+    base_policy_input, govern, module_changes, new_transitions, policy_input_refusal,
+    provenance_records, spec_sync, BasePolicy, Governing, ModuleChange, PolicyInput, Since,
+};
+
+pub const REFUSED_EXIT: i32 = 37;
+pub const FINDINGS_EXIT: i32 = 1;
+
+const REVIEW_FLAGS: &[FlagSpec] = &[WORKSPACE_FLAG];
+const PRECOMMIT_FLAGS: &[FlagSpec] = &[WORKSPACE_FLAG];
+const SPEC_SYNC_FLAGS: &[FlagSpec] = &[
+    value(
+        "--base-policy",
+        "the base commit's policy file, or - for standard input",
+    ),
+    switch(
+        "--base-policy-absent",
+        "the base commit has no policy file, so the defaults apply",
+    ),
+    WORKSPACE_FLAG,
+];
+
+pub fn commands() -> &'static [CommandSpec] {
+    &[
+        CommandSpec {
+            name: "adopt",
+            example: "napl adopt",
+            summary: "accept the committed spec text no approval explains, at a terminal a person is using",
+            usage: "napl adopt [--workspace <path>]",
+            flags: REVIEW_FLAGS,
+            passthrough: false,
+            run: adopt::run_adopt,
+        },
+        CommandSpec {
+            name: "postcommit",
+            example: "git diff-tree --no-commit-id --name-only -r HEAD | napl postcommit",
+            summary: "record a capture gap when a commit went past a gate napl precommit holds",
+            usage: "napl postcommit [--workspace <path>]",
+            flags: PRECOMMIT_FLAGS,
+            passthrough: false,
+            run: precommit::run_postcommit,
+        },
+        CommandSpec {
+            name: "precommit",
+            example: "git diff --cached --name-only | napl precommit",
+            summary: "refuse a commit with an undecided policy change, an unanswered prompt or unstaged store objects",
+            usage: "napl precommit [--workspace <path>]",
+            flags: PRECOMMIT_FLAGS,
+            passthrough: false,
+            run: precommit::run_precommit,
+        },
+        CommandSpec {
+            name: "review",
+            example: "napl review",
+            summary: "decide open proposals and policy changes at a terminal a person is using",
+            usage: "napl review [--workspace <path>]",
+            flags: REVIEW_FLAGS,
+            passthrough: false,
+            run: queue::run_review,
+        },
+        CommandSpec {
+            name: "spec-sync",
+            example: "napl spec-sync --base-policy base-policy.json",
+            summary: "check a branch against the policy of its base commit, never its own",
+            usage: "napl spec-sync (--base-policy <file|-> | --base-policy-absent) [--workspace <path>]",
+            flags: SPEC_SYNC_FLAGS,
+            passthrough: false,
+            run: spec_sync::run_spec_sync,
+        },
+    ]
+}
+
+pub fn policy_record_objects(store: &Store) -> Vec<String> {
+    decisions::policy_objects(store)
+}
+
+pub fn policy_objects(store: &Store) -> Vec<String> {
+    let mut names = decisions::policy_objects(store);
+    names.extend(adopt::objects(store));
+    names
+}
+
+pub(crate) fn emit(body: &Value, exit_code: i32) -> CliResult {
+    CliResult {
+        stdout: canonical_bytes(body),
+        exit_code,
+    }
+}
+
+pub(crate) fn refusal_body(outcome: &str, reason: &str, detail: &str, exit_code: i32) -> Value {
+    json!({
+        "v": 1,
+        "contractVersion": CONTRACT_VERSION,
+        "outcome": outcome,
+        "reason": reason,
+        "detail": detail,
+        "exitCode": exit_code,
+    })
+}
+napl-store snapshot v1 3975
+{"contractVersion":5,"event":"88bc6e14c6007e9542f9cc11da703fbbc594bdb5deffed1f686f7d89a386349b","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["3663e06296be68f0364ae5bea65e6d69a54b4180a1681cc65655e4033fbccd0e"],"states":[{"module":"adopt","state":"01c1ee020e21081b617af44268ed47674aef35edd2c02f5124f1d22f1b7286bd","target":"rust"},{"module":"agent","state":"b828fdf5c059679a2122ba752aca46952521717ada15cd234265b47958d8ff6f","target":"rust"},{"module":"ci","state":"f449312063cb6d1716a8bc3fde85f1b0db5e22fe80c229dbb7b36b0186715bca","target":"rust"},{"module":"commands","state":"7f311391b6e478030dfa9636474716fd9aa09e42a5dabbe7ae68322010164cfe","target":"rust"},{"module":"digest","state":"0af49fe5f30c70243ff0ad3d29da50088247830a8d6c5a871e1ce17e89314c25","target":"rust"},{"module":"doctor","state":"71c057b281c61a95421b1d1a6aa35168f8a9ca6d3676d8eac77a13527cccc7a7","target":"rust"},{"module":"drift","state":"e6b3ea15531b01353a37b394deee6c14a56d1de12459fdc6004096d7602f3c2c","target":"rust"},{"module":"hook","state":"efc6ef1d4e928cc5cdbc8015a54d5b5704cf06022d017f3d5fcff0e9203c24b8","target":"rust"},{"module":"installers","state":"e6f91090c352bd33abfea0b4376dfae199831ef6d00d0a94716ee2a01433ba5b","target":"rust"},{"module":"interop","state":"be227b0a77562fe1e3daab01fe11522a63816d07cca9265d33541f899ed20c4b","target":"rust"},{"module":"kinds","state":"e10f26a0fbc4e9361ae70788e2ba4d40cc985e346b253b446ab7eac67fed3943","target":"rust"},{"module":"mcp","state":"6f7b2905f832cb0b87ae0d36ad430261180b306093a2f887e7b22da9cc488450","target":"rust"},{"module":"merge","state":"60c3551477cd400f8f998a39515884c089fa4ea99fe07272080fda459489623a","target":"rust"},{"module":"migrate","state":"18820271433345da7e31bb0fbfeb6ea165c6c7afceb6f21ffadb14236201e146","target":"rust"},{"module":"napl","state":"15600f5384a21ac7fa69cc50f5cf6c5359cb0b8eab2259608ce74789b04950db","target":"rust"},{"module":"napl_redact","state":"d6a585fcd5146528df65f842f6c05d740b63d8f0c79e5efd23291e2e93b3b7a3","target":"rust"},{"module":"napl_store","state":"d784b4e89066859d6506ebc83ca08c35b014931d17eea905561327ea32fbc678","target":"rust"},{"module":"napl_sync","state":"009db1e0ce4de1c066490c56ebadbb3747362ecab9d9e52c262913526ef473ec","target":"rust"},{"module":"napl_sync_api","state":"ad5057daa83cd022166d16cf897c92ad113ab7afa6cd70281ae33acb1b4fa73e","target":"rust"},{"module":"proposals","state":"a03dbbd85ce15bbd4eaf44f9e840d7f2c55d34cae62910fde38faac0a1fea883","target":"rust"},{"module":"query","state":"b20e22fa5fd0935ed6b0790bffa40466cea5db9d4132281bd8575c687c5be69e","target":"rust"},{"module":"reanchor","state":"ea880b6c4574d0392a76f42f824b0c5380a3c283fb6e50dea826c6a963ca505c","target":"rust"},{"module":"reconcile","state":"47cc2903d3a00eaedaafeb1263c58e14bceef50cee31cde8b6dd90fdeb430f00","target":"rust"},{"module":"review","state":"53875bdb8732156a91d94c50640f16520eb8e52cfe04369a4ef06310502ca566","target":"rust"},{"module":"scrub","state":"33623cd3e1c6aa5fb39a7d7ff9b02c8d1984294ea1701651000ebf61d7484484","target":"rust"},{"module":"serve","state":"74a1113ee1641108b9ee92ea2403587cec76b4adf5b1c7248e946670f9241389","target":"rust"},{"module":"stats","state":"fb49244dc3a6a19f0cc1ae7ed7a1446fc1ef912416a0101ca9aa9a642aa2affc","target":"rust"},{"module":"store_kinds","state":"4db8155098c60def7ddafaee711ec1b0f6c988c80bf178686a4c65e01ba2984d","target":"rust"},{"module":"store_linemap","state":"9bac8792b0eb6b98660cbf0c97c52ce4183b3c638d2b7319d584ab8337044984","target":"rust"},{"module":"store_merge","state":"b37dc5dd0c5d8a3b854887b5c74b1ab9c1d7413f95dfa3ba57fbdf088e1f55c4","target":"rust"},{"module":"store_pack","state":"4c4edf03a71ffec91d4bdf79c790c401715f9da1d9aa607c63aa16eadf51385f","target":"rust"},{"module":"usage_proxy","state":"343c98d8b0d303a1296178b6513562326462c9d366576371b31e8ccda3fec5f1","target":"rust"},{"module":"verdicts","state":"12f2f7afcf79e70166e5328bb5588f6b207666c7b08f45e6faeb2ced007cc586","target":"rust"}]}
+napl-store blob v1 38281
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+
+use napl_redact::{parse_config, SpecAllowance};
+use napl_store::store_io::{load_pack_index, loose_object_names, pack_names};
+use serde_json::{json, Value};
+
+use super::decisions::{undecided_bytes, Judge};
+use super::hooks_gone;
+use super::outside::outside_covers;
+use super::policy::{default_policy, failure_json, load_policy_file, parse_policy, POLICY_FILE};
+use super::queue::plain;
+use super::spec_gate::{self, Finding, Recorded, Scope, Spec};
+use super::staged::{self, repository_prefix, Staged};
+use super::unattributed;
+use super::{emit, refusal_body, FINDINGS_EXIT};
+use crate::cli::{resolve_workspace, CliResult};
+use crate::disk::{self, Store, STORE_DIR};
+use crate::error::{error, OutcomeCode, Result};
+use crate::event_store::links::{self, PromptEvent};
+use crate::event_store::usable;
+use crate::git::{common_git_dir, git_dir};
+use crate::kinds::ModuleKind;
+use crate::maintenance::pack_store_error;
+use crate::proposals::{self, Proposal, REF_DIR};
+use crate::reconcile::{self, Basis, Change, Module};
+use crate::scrub::{
+    allowance, spec_config, spec_finding, spec_hits, unallowed_hits, unix_text, unread_finding,
+    veiled, SpecHit, CONFIG_UNREAD, SECRET_IN_SPEC,
+};
+use crate::source::{parse_source, SourceModule};
+use crate::store_view::ObjectSource as _;
+use crate::workspace::{covered_files, covers_path, is_source_path, source_paths};
+
+const NAMED: usize = 20;
+const REDACT_FILE: &str = ".napl/redact.json";
+const SAID_PER_NAME: usize = 10;
+const GAP: &str = "gate-bypassed";
+const STORE_UNUSABLE: &str = "store-unusable";
+const CODE_UNEXPLAINED: &str = "code-unexplained";
+const CODE_OUTSIDE: &str = "code-outside-covers";
+const UNSHARED: &str = "proposals-unshared";
+const UNCHECKED: &str = "code-unchecked";
+
+struct HookEnv {
+    index: Option<PathBuf>,
+    sessions: Vec<String>,
+}
+
+fn hook_env(cwd: &Path) -> HookEnv {
+    let named = |held: Option<OsString>| held.filter(|value| !value.is_empty());
+    HookEnv {
+        index: named(std::env::var_os("GIT_INDEX_FILE")).map(|index| cwd.join(index)),
+        sessions: [
+            named(std::env::var_os("CLAUDE_CODE_SESSION_ID")),
+            named(std::env::var_os("CODEX_THREAD_ID")),
+        ]
+        .into_iter()
+        .flatten()
+        .filter_map(|session| session.into_string().ok())
+        .collect(),
+    }
+}
+
+fn unreadable(err: std::io::Error) -> crate::error::CompilerError {
+    error(
+        OutcomeCode::IoError,
+        format!("the staged state is unreadable: {err}"),
+    )
+}
+
+fn piped_paths(workspace: &Path) -> Result<BTreeSet<String>> {
+    let mut raw = String::new();
+    std::io::stdin().read_to_string(&mut raw).map_err(|err| {
+        error(
+            OutcomeCode::IoError,
+            format!("the path list is unreadable: {err}"),
+        )
+    })?;
+    let prefix = repository_prefix(workspace);
+    Ok(raw
+        .lines()
+        .map(|line| line.trim().trim_start_matches("./"))
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            line.strip_prefix(prefix.as_str())
+                .unwrap_or(line)
+                .to_string()
+        })
+        .collect())
+}
+
+pub fn undispositioned_refusal(effective: &Value, events: &[PromptEvent]) -> Option<Value> {
+    if events.is_empty() || effective["commitGate"].as_str() != Some("undispositioned") {
+        return None;
+    }
+    let mut body = refusal_body(
+        "prompts-undispositioned",
+        "commit-gate",
+        &format!(
+            "{} prompt(s) in this workspace have no disposition; have the agent call napl_propose for each, or set commitGate to off in the policy file and approve that change in napl review",
+            events.len()
+        ),
+        FINDINGS_EXIT,
+    );
+    body["promptEventIds"] = events.iter().map(|event| json!(event.id)).collect();
+    Some(body)
+}
+
+fn carriers(store: &Store) -> Result<BTreeMap<String, Vec<String>>> {
+    let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for name in loose_object_names(&store.root).map_err(pack_store_error)? {
+        let path = format!("{STORE_DIR}/objects/{}/{}", &name[..2], &name[2..]);
+        found.entry(name).or_default().push(path);
+    }
+    for pack in pack_names(&store.root).map_err(pack_store_error)? {
+        for name in load_pack_index(&store.root, &pack)
+            .map_err(pack_store_error)?
+            .into_keys()
+        {
+            found
+                .entry(name)
+                .or_default()
+                .push(format!("{STORE_DIR}/objects/pack/pack-{pack}.naplpack"));
+        }
+    }
+    Ok(found)
+}
+
+fn unstaged_carriers(
+    workspace: &Path,
+    repository: Option<&Staged>,
+    staged: &BTreeSet<String>,
+) -> Result<Vec<String>> {
+    let records = format!("{STORE_DIR}/");
+    let objects = format!("{STORE_DIR}/objects/");
+    if !staged
+        .iter()
+        .any(|path| path.starts_with(&records) && !path.starts_with(&objects))
+    {
+        return Ok(Vec::new());
+    }
+    let mut known = staged.clone();
+    if let Some(repository) = repository {
+        let Some(tracked) = repository.tracked() else {
+            return Ok(Vec::new());
+        };
+        known.extend(tracked);
+    }
+    let store = disk::open(workspace);
+    let mut wanted = proposals::recorded_objects(&store);
+    if let Some(head) = store.head()? {
+        wanted.extend(crate::maintenance::reachable_from_head(&store, &head)?);
+    }
+    let carried = carriers(&store)?;
+    let mut missing: BTreeSet<String> = proposals::provenance_files(&store)
+        .into_iter()
+        .filter(|path| !known.contains(path))
+        .collect();
+    let objects = wanted
+        .iter()
+        .filter_map(|name| carried.get(name))
+        .filter(|paths| !paths.iter().any(|path| known.contains(path)))
+        .filter_map(|paths| paths.first().cloned());
+    missing.extend(objects);
+    Ok(missing.into_iter().collect())
+}
+
+fn staged_bytes(workspace: &Path, staged: &Staged, path: &str) -> Result<Option<Vec<u8>>> {
+    let Some(blob) = staged.read(path).map_err(unreadable)? else {
+        return Ok(None);
+    };
+    Ok(Some(match std::fs::read(workspace.join(path)) {
+        Ok(working) if unix_lines(&working).eq(unix_lines(&blob)) => working,
+        _ => blob,
+    }))
+}
+
+fn unix_lines(bytes: &[u8]) -> impl Iterator<Item = u8> + '_ {
+    bytes
+        .iter()
+        .enumerate()
+        .filter(|(at, byte)| **byte != b'\r' || bytes.get(at + 1) != Some(&b'\n'))
+        .map(|(_, byte)| *byte)
+}
+
+fn held_bytes(workspace: &Path, staged: Option<&Staged>, path: &str) -> Result<Option<Vec<u8>>> {
+    if let Some(staged) = staged {
+        return staged_bytes(workspace, staged, path);
+    }
+    let full = workspace.join(path);
+    if !full.is_file() {
+        return Ok(None);
+    }
+    std::fs::read(&full)
+        .map(Some)
+        .map_err(|err| disk::io(&full, &err))
+}
+
+type Policy = (Option<Vec<u8>>, Value);
+
+fn gate_policy(
+    workspace: &Path,
+    staged: Option<&Staged>,
+) -> Result<std::result::Result<Policy, (Value, i32)>> {
+    let refused = |failure: super::policy::PolicyFailure| {
+        (failure_json(&failure, "working-tree"), failure.exit_code)
+    };
+    let Some(staged) = staged else {
+        let bytes = std::fs::read(workspace.join(POLICY_FILE)).ok();
+        return Ok(load_policy_file(workspace)
+            .map(|(effective, _)| (bytes, effective))
+            .map_err(refused));
+    };
+    let bytes = if staged.readable() {
+        staged_bytes(workspace, staged, POLICY_FILE)?
+    } else {
+        None
+    };
+    let parsed = bytes
+        .as_deref()
+        .map_or_else(|| Ok(default_policy()), parse_policy);
+    Ok(parsed.map(|effective| (bytes, effective)).map_err(refused))
+}
+
+fn older_prompts(
+    workspace: &Path,
+    waiting: Vec<PromptEvent>,
+    sessions: &[String],
+) -> std::io::Result<Vec<PromptEvent>> {
+    if waiting.is_empty() || sessions.is_empty() {
+        return Ok(waiting);
+    }
+    let records = links::history(workspace)?.records;
+    Ok(sessions.iter().fold(waiting, |open, session| {
+        links::outside_running_turn(&records, open, session)
+    }))
+}
+
+fn prompt_refusal(workspace: &Path, effective: &Value, env: &HookEnv) -> Result<Option<Value>> {
+    if effective["commitGate"].as_str() != Some("undispositioned") {
+        return Ok(None);
+    }
+    if let Err(err) = usable::check(workspace) {
+        return Ok(Some(refusal_body(
+            STORE_UNUSABLE,
+            "prompts-unrecorded",
+            &format!(
+                "napl cannot record prompts here, so the commit gate cannot tell what is open: {err}; make that directory writable, or set XDG_DATA_HOME to one that is"
+            ),
+            FINDINGS_EXIT,
+        )));
+    }
+    let unread = |err: std::io::Error| {
+        error(
+            OutcomeCode::IoError,
+            format!("the prompt event store is unreadable: {err}"),
+        )
+    };
+    let waiting = links::undispositioned(workspace).map_err(unread)?;
+    let older = older_prompts(workspace, waiting, &env.sessions).map_err(unread)?;
+    Ok(undispositioned_refusal(effective, &older))
+}
+
+fn staged_specs(
+    workspace: &Path,
+    staged: Option<&Staged>,
+    paths: &BTreeSet<String>,
+) -> Result<Vec<Spec>> {
+    if staged.is_some_and(|staged| !staged.readable())
+        && paths.iter().any(|path| is_source_path(workspace, path))
+    {
+        return Err(error(
+            OutcomeCode::IoError,
+            "the git index cannot be read, so the staged spec cannot be checked; a split index is not supported: run git update-index --no-split-index",
+        ));
+    }
+    paths
+        .iter()
+        .filter(|path| is_source_path(workspace, path))
+        .map(|path| {
+            let bytes = match staged {
+                Some(staged) => staged.read(path).map_err(unreadable)?,
+                None => std::fs::read(workspace.join(path)).ok(),
+            };
+            Ok(Spec {
+                path: path.clone(),
+                text: bytes.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()),
+            })
+        })
+        .collect()
+}
+
+fn declared_modules(
+    workspace: &Path,
+    staged: Option<&Staged>,
+    specs: &[Spec],
+) -> Result<BTreeSet<String>> {
+    if specs.iter().all(|spec| spec.text.is_some()) {
+        return Ok(BTreeSet::new());
+    }
+    let tracked = staged.and_then(Staged::tracked).unwrap_or_default();
+    let mut declared = BTreeSet::new();
+    for path in tracked
+        .iter()
+        .filter(|path| is_source_path(workspace, path))
+    {
+        if let Some(bytes) = staged
+            .map(|staged| staged.read(path))
+            .transpose()
+            .map_err(unreadable)?
+            .flatten()
+        {
+            declared.extend(spec_gate::module_of(path, &String::from_utf8_lossy(&bytes)));
+        }
+    }
+    Ok(declared)
+}
+
+fn staged_head(store: &Store, staged: Option<&Staged>) -> Result<Option<String>> {
+    let Some(staged) = staged else {
+        return store.head();
+    };
+    Ok(staged
+        .read(&format!("{STORE_DIR}/HEAD"))
+        .map_err(unreadable)?
+        .map(|bytes| String::from_utf8_lossy(&bytes).trim().to_string())
+        .filter(|head| !head.is_empty()))
+}
+
+fn spec_fix(finding: &Finding, working: &[Recorded]) -> String {
+    let path = finding.path.as_deref().unwrap_or_default();
+    let module = finding.module.as_deref().unwrap_or_default();
+    if finding.deleted {
+        return format!(
+            "the store still records module {module:?} and {path} is removed; run napl remove {module}, or restore the file"
+        );
+    }
+    if finding
+        .text
+        .as_deref()
+        .is_some_and(|text| spec_gate::records(working, path, text))
+    {
+        return format!(
+            "{path} holds what napl records in .napl/store, but that record is not staged; run git add .napl, then commit again"
+        );
+    }
+    format!(
+        "{path} differs from the prompt napl records for module {module:?} and no proposal holds this text; have the agent call napl_propose with module \"{module}\" and fromWorkingTree: true, or restore the file"
+    )
+}
+
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    let text = text.trim().as_bytes();
+    if !matches!(text.len(), 40 | 64) {
+        return None;
+    }
+    text.chunks(2)
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
+        .collect()
+}
+
+fn head_commit(workspace: &Path) -> Option<Vec<u8>> {
+    let held = std::fs::read_to_string(git_dir(workspace)?.join("HEAD")).ok()?;
+    let Some(name) = held.trim().strip_prefix("ref: ") else {
+        return unhex(&held);
+    };
+    let common = common_git_dir(workspace)?;
+    if let Ok(loose) = std::fs::read_to_string(common.join(name)) {
+        return unhex(&loose);
+    }
+    std::fs::read_to_string(common.join("packed-refs"))
+        .ok()?
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .find(|(_, held)| *held == name)
+        .and_then(|(id, _)| unhex(id))
+}
+
+fn held_commits(workspace: &Path, git: &Staged, committed: bool) -> Vec<Vec<u8>> {
+    let Some(head) = head_commit(workspace) else {
+        return Vec::new();
+    };
+    if committed {
+        let commit = git
+            .object(&head, 0)
+            .map(|(_, held)| held)
+            .unwrap_or_default();
+        return String::from_utf8_lossy(&commit)
+            .lines()
+            .take_while(|line| !line.is_empty())
+            .filter_map(|line| line.strip_prefix("parent "))
+            .filter_map(unhex)
+            .collect();
+    }
+    let merging = git_dir(workspace)
+        .and_then(|own| std::fs::read_to_string(own.join("MERGE_HEAD")).ok())
+        .unwrap_or_default();
+    std::iter::once(head)
+        .chain(merging.lines().filter_map(unhex))
+        .collect()
+}
+
+fn entry_in(tree: &[u8], wanted: &str, width: usize) -> Option<Vec<u8>> {
+    let mut rest = tree;
+    while !rest.is_empty() {
+        let space = rest.iter().position(|byte| *byte == b' ')?;
+        let end = rest.iter().position(|byte| *byte == 0)?;
+        let id = rest.get(end + 1..end + 1 + width)?;
+        if rest.get(space + 1..end)? == wanted.as_bytes() {
+            return Some(id.to_vec());
+        }
+        rest = &rest[end + 1 + width..];
+    }
+    None
+}
+
+fn committed_file(git: &Staged, commit: &[u8], path: &str) -> Option<Vec<u8>> {
+    let read = |id: &[u8]| git.object(id, 0).ok().map(|(_, held)| held);
+    let held = read(commit)?;
+    let tree = held.strip_prefix(b"tree ")?.get(..2 * commit.len())?;
+    let mut id = unhex(std::str::from_utf8(tree).ok()?)?;
+    for name in path.split('/') {
+        id = entry_in(&read(&id)?, name, commit.len())?;
+    }
+    read(&id)
+}
+
+type Lines = BTreeMap<String, usize>;
+
+fn held_lines(git: Option<&Staged>, commits: &[Vec<u8>], below: &str) -> Lines {
+    let mut held = Lines::new();
+    let Some(git) = git else {
+        return held;
+    };
+    for commit in commits {
+        let Some(bytes) = committed_file(git, commit, below) else {
+            continue;
+        };
+        let mut counted = Lines::new();
+        for line in unix_text(&bytes).lines() {
+            *counted.entry(line.to_string()).or_default() += 1;
+        }
+        for (line, count) in counted {
+            let most = held.entry(line).or_default();
+            *most = (*most).max(count);
+        }
+    }
+    held
+}
+
+fn taken(lines: &mut Lines, line: &str) -> bool {
+    match lines.get_mut(line) {
+        Some(count) if *count > 0 => {
+            *count -= 1;
+            true
+        }
+        _ => false,
+    }
+}
+
+fn added_lines(text: &str, own: &mut Lines, moved: &mut Lines) -> BTreeSet<usize> {
+    text.lines()
+        .zip(1..)
+        .filter(|(line, _)| !taken(own, line) && !taken(moved, line))
+        .map(|(_, at)| at)
+        .collect()
+}
+
+#[derive(Default)]
+struct Secrets {
+    refusal: Option<Value>,
+    warnings: Vec<Value>,
+}
+
+struct Prompt {
+    path: String,
+    text: String,
+    hits: Vec<SpecHit>,
+}
+
+fn secret_refusal(findings: Vec<Value>) -> Value {
+    let places: Vec<String> = findings
+        .iter()
+        .filter(|finding| finding["level"] == "fail")
+        .take(NAMED)
+        .map(|finding| {
+            format!(
+                "{} line {} ({})",
+                text_of(finding, "path"),
+                finding["line"],
+                text_of(finding, "rule")
+            )
+        })
+        .collect();
+    let mut body = refusal_body(
+        SECRET_IN_SPEC,
+        "secret-in-added-line",
+        &format!(
+            "this commit adds lines to a prompt that the redaction rules take for a secret, a private key or a denied word: {}; remove it, then git add the file and commit again; a denied word can instead be allowed by taking it off deny in .napl/redact.json; a match of the secret or private-key rules that is not a secret, and only then, is allowed by adding the finding's allow entry, also printed on standard error, to the allowInSpec list of .napl/redact.json and running git add on that file",
+            places.join(", ")
+        ),
+        FINDINGS_EXIT,
+    );
+    body["findings"] = Value::Array(findings);
+    body
+}
+
+fn staged_allowances(staged: &Staged) -> Result<Vec<SpecAllowance>> {
+    Ok(staged
+        .read(REDACT_FILE)
+        .map_err(unreadable)?
+        .and_then(|bytes| parse_config(&String::from_utf8_lossy(&bytes)).ok())
+        .map(|config| config.allow_in_spec)
+        .unwrap_or_default())
+}
+
+fn allow_lines(body: &Value) -> Vec<String> {
+    let entries: BTreeSet<String> = body["findings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|finding| finding.get("allow"))
+        .map(Value::to_string)
+        .collect();
+    entries
+        .into_iter()
+        .map(|entry| {
+            format!("napl precommit: only if this is not a secret, add to allowInSpec in {REDACT_FILE}: {entry}")
+        })
+        .collect()
+}
+
+fn secret_gate(
+    workspace: &Path,
+    staged: Option<&Staged>,
+    paths: &BTreeSet<String>,
+    committed: bool,
+) -> Result<Secrets> {
+    let specs = staged_specs(workspace, staged, paths)?;
+    let present: Vec<(&String, String)> = specs
+        .iter()
+        .filter_map(|spec| Some((&spec.path, unix_text(spec.text.as_ref()?.as_bytes()))))
+        .collect();
+    if present.is_empty() {
+        return Ok(Secrets::default());
+    }
+    let (mut config, unread) = spec_config(workspace);
+    if unread {
+        let mut body = refusal_body(
+            CONFIG_UNREAD,
+            "deny-list-unread",
+            ".napl/redact.json does not read, so the deny list cannot be applied to the prompt text this commit holds: fix the file, then commit again",
+            FINDINGS_EXIT,
+        );
+        body["findings"] = json!([unread_finding()]);
+        return Ok(Secrets {
+            refusal: Some(body),
+            warnings: Vec::new(),
+        });
+    }
+    if let Some(staged) = staged {
+        config.allow_in_spec = staged_allowances(staged)?;
+    }
+    let prompts: Vec<Prompt> = present
+        .into_iter()
+        .map(|(path, text)| Prompt {
+            path: path.clone(),
+            hits: unallowed_hits(path, &text, &config),
+            text,
+        })
+        .filter(|prompt| !prompt.hits.is_empty())
+        .collect();
+    if prompts.is_empty() {
+        return Ok(Secrets::default());
+    }
+    let commits = staged.map_or_else(Vec::new, |git| held_commits(workspace, git, committed));
+    let prefix = repository_prefix(workspace);
+    let held = |path: &str| held_lines(staged, &commits, &format!("{prefix}{path}"));
+    let mut moved = Lines::new();
+    for gone in specs.iter().filter(|spec| spec.text.is_none()) {
+        for (line, count) in held(&gone.path) {
+            *moved.entry(line).or_default() += count;
+        }
+    }
+    let (mut fails, mut warnings) = (Vec::new(), Vec::new());
+    for prompt in &prompts {
+        let mut own = held(&prompt.path);
+        let added = added_lines(&prompt.text, &mut own, &mut moved);
+        for hit in &prompt.hits {
+            if added.range(hit.line..=hit.last_line).next().is_some() {
+                let mut failed = spec_finding(&prompt.path, hit, "fail");
+                if let Some(entry) = allowance(&prompt.path, hit) {
+                    failed["allow"] = entry;
+                }
+                fails.push(failed);
+            } else {
+                let mut warning = spec_finding(&prompt.path, hit, "warn");
+                warning["detail"] = json!(
+                    "git already holds this line: remove it from the spec, and rotate it if it is a secret"
+                );
+                warnings.push(warning);
+            }
+        }
+    }
+    if fails.is_empty() {
+        return Ok(Secrets {
+            refusal: None,
+            warnings,
+        });
+    }
+    fails.extend(warnings);
+    Ok(Secrets {
+        refusal: Some(secret_refusal(fails)),
+        warnings: Vec::new(),
+    })
+}
+
+type SpecGate = (Option<Value>, Vec<Value>);
+
+fn spec_gate_on(
+    workspace: &Path,
+    staged: Option<&Staged>,
+    effective: &Value,
+    paths: &BTreeSet<String>,
+) -> Result<SpecGate> {
+    let specs = staged_specs(workspace, staged, paths)?;
+    if specs.is_empty() {
+        return Ok((None, Vec::new()));
+    }
+    let store = disk::open(workspace);
+    let recorded = spec_gate::recorded_in(&store, staged_head(&store, staged)?.as_deref())?;
+    let declared = declared_modules(workspace, staged, &specs)?;
+    let judge = Judge {
+        effective: effective.clone(),
+        auto: false,
+    };
+    let judged = spec_gate::judge(&recorded, &specs, &declared, Scope::Staged, || {
+        proposals::load_judged(workspace, &judge, None)
+    })?;
+    let new = judged
+        .new
+        .iter()
+        .map(|finding| spec_gate::finding_json(finding, spec_gate::NEW, "warn", None))
+        .collect();
+    if judged.unexplained.is_empty() {
+        return Ok((None, new));
+    }
+    let working = spec_gate::recorded_in(&store, store.head()?.as_deref())?;
+    let fixes: Vec<String> = judged
+        .unexplained
+        .iter()
+        .take(NAMED)
+        .map(|finding| spec_fix(finding, &working))
+        .collect();
+    let mut body = refusal_body(
+        spec_gate::UNEXPLAINED,
+        "proposal-or-landing-absent",
+        &fixes.join("; "),
+        FINDINGS_EXIT,
+    );
+    body["modules"] = judged
+        .unexplained
+        .iter()
+        .zip(&fixes)
+        .map(|(finding, fix)| {
+            spec_gate::finding_json(finding, spec_gate::UNEXPLAINED, "fail", Some(fix))
+        })
+        .collect();
+    Ok((Some(body), new))
+}
+
+struct Held<'a> {
+    workspace: &'a Path,
+    staged: Option<&'a Staged>,
+    tracked: Option<BTreeSet<String>>,
+}
+
+type Source = (SourceModule, String);
+
+fn held_sources(held: &Held) -> Result<(Vec<Source>, Vec<String>)> {
+    let paths = match &held.tracked {
+        Some(tracked) => tracked
+            .iter()
+            .filter(|path| is_source_path(held.workspace, path))
+            .cloned()
+            .collect(),
+        None => source_paths(held.workspace)?,
+    };
+    let (mut sources, mut unread) = (Vec::new(), Vec::new());
+    for path in paths {
+        let Some(bytes) = held_bytes(held.workspace, held.staged, &path)? else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        match parse_source(&path, &text) {
+            Ok(source) => sources.push((source, text)),
+            Err(err) => {
+                let (config, _) = spec_config(held.workspace);
+                let hits = spec_hits(&unix_text(&bytes), &config);
+                unread.push(veiled(err.detail, &hits));
+            }
+        }
+    }
+    sources.sort_by(|left, right| left.0.module.cmp(&right.0.module));
+    Ok((sources, unread))
+}
+
+fn held_files(held: &Held, covers: &[String]) -> Result<BTreeMap<String, Vec<u8>>> {
+    let Some(tracked) = &held.tracked else {
+        return covered_files(held.workspace, covers);
+    };
+    let mut files = BTreeMap::new();
+    for path in tracked
+        .iter()
+        .filter(|path| covers_path(held.workspace, covers, path))
+    {
+        let bytes = held_bytes(held.workspace, held.staged, path)?;
+        if let Some(bytes) = bytes.filter(|bytes| !bytes.contains(&0)) {
+            files.insert(path.clone(), bytes);
+        }
+    }
+    Ok(files)
+}
+
+fn counted_proposals(held: &Held, effective: &Value) -> Result<(Vec<Proposal>, BTreeSet<String>)> {
+    let judge = Judge {
+        effective: effective.clone(),
+        auto: false,
+    };
+    let mut open: Vec<Proposal> = proposals::load_judged(held.workspace, &judge, None)?
+        .into_iter()
+        .filter(Proposal::is_open)
+        .collect();
+    let committed: BTreeSet<String> = open
+        .iter()
+        .filter(|proposal| {
+            let record = format!("{STORE_DIR}/{REF_DIR}/{}", proposal.id);
+            proposal.shared
+                && held
+                    .tracked
+                    .as_ref()
+                    .is_none_or(|tracked| tracked.contains(&record))
+        })
+        .map(|proposal| proposal.id.clone())
+        .collect();
+    open.sort_by_key(|proposal| !committed.contains(&proposal.id));
+    Ok((open, committed))
+}
+
+#[derive(Default)]
+struct Compared {
+    unexplained: Vec<Value>,
+    unshared: BTreeMap<String, Value>,
+    unchecked: Vec<String>,
+}
+
+fn unshared_finding(proposal: &Proposal) -> Value {
+    let id = &proposal.id;
+    let detail = if proposal.shared {
+        format!("{id} claims staged lines and its record is not staged, so the pull request check cannot see it; before committing, run git add {STORE_DIR}")
+    } else {
+        format!("{id} claims staged lines and only this machine holds it, so the pull request check cannot see it; before committing, run napl proposal share {id}, then git add {STORE_DIR}")
+    };
+    json!({"code": UNSHARED, "level": "warn", "id": id, "module": proposal.module, "detail": detail})
+}
+
+fn unexplained_finding(change: &Change) -> Value {
+    let mut finding = json!({
+        "code": CODE_UNEXPLAINED,
+        "level": "warn",
+        "module": change.module,
+        "path": change.path,
+        "lines": change.lines,
+    });
+    if change.deleted > 0 {
+        finding["deleted"] = json!(change.deleted);
+    }
+    finding
+}
+
+fn compare_staged(
+    held: &Held,
+    effective: &Value,
+    touched: &[&Source],
+    changed: &BTreeSet<String>,
+) -> Result<Compared> {
+    let mut compared = Compared::default();
+    if touched.is_empty() {
+        return Ok(compared);
+    }
+    let store = disk::open(held.workspace);
+    let head = staged_head(&store, held.staged)?;
+    let (open, committed) = counted_proposals(held, effective)?;
+    let basis = Basis::new(&store, head.as_deref(), &open)?;
+    for (source, text) in touched {
+        let changes = held_files(held, &source.covers).and_then(|files| {
+            let module = Module {
+                source: source.clone(),
+                text: text.clone(),
+                files,
+            };
+            reconcile::module_changes(&basis, &module)
+        });
+        let changes = match changes {
+            Ok(changes) => changes.unwrap_or_default(),
+            Err(err) => {
+                compared
+                    .unchecked
+                    .push(format!("module {}: {}", source.module, err.detail));
+                continue;
+            }
+        };
+        for change in changes
+            .iter()
+            .filter(|change| changed.contains(&change.path))
+        {
+            match &change.proposal {
+                None => compared.unexplained.push(unexplained_finding(change)),
+                Some(id) if !committed.contains(id) => {
+                    if let Some(proposal) = open.iter().find(|proposal| &proposal.id == id) {
+                        compared
+                            .unshared
+                            .insert(id.clone(), unshared_finding(proposal));
+                    }
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    Ok(compared)
+}
+
+fn unchecked_finding(reason: String) -> Value {
+    json!({"code": UNCHECKED, "level": "warn", "reason": reason})
+}
+
+fn compared_findings(
+    held: &Held,
+    effective: &Value,
+    changed: &BTreeSet<String>,
+) -> Result<Vec<Value>> {
+    let (sources, unread) = held_sources(held)?;
+    let touched: Vec<&Source> = sources
+        .iter()
+        .filter(|(source, _)| {
+            source.kind == ModuleKind::Anchored
+                && changed
+                    .iter()
+                    .any(|path| covers_path(held.workspace, &source.covers, path))
+        })
+        .collect();
+    let mut compared =
+        compare_staged(held, effective, &touched, changed).unwrap_or_else(|err| Compared {
+            unchecked: vec![err.detail],
+            ..Compared::default()
+        });
+    let mut findings = std::mem::take(&mut compared.unexplained);
+    if unread.is_empty() {
+        let declared: Vec<SourceModule> =
+            sources.iter().map(|(source, _)| source.clone()).collect();
+        let outside = outside_covers(held.workspace, &declared, changed, |path| {
+            held_bytes(held.workspace, held.staged, path)
+        });
+        match outside {
+            Ok(paths) => findings.extend(
+                paths
+                    .iter()
+                    .map(|path| json!({"code": CODE_OUTSIDE, "level": "warn", "path": path})),
+            ),
+            Err(err) => compared.unchecked.push(err.detail),
+        }
+    }
+    findings.extend(compared.unshared.into_values());
+    findings.extend(
+        unread
+            .into_iter()
+            .chain(compared.unchecked)
+            .map(unchecked_finding),
+    );
+    Ok(findings)
+}
+
+fn code_findings(
+    workspace: &Path,
+    staged: Option<&Staged>,
+    effective: &Value,
+    paths: &BTreeSet<String>,
+) -> Vec<Value> {
+    let records = format!("{STORE_DIR}/");
+    let changed: BTreeSet<String> = paths
+        .iter()
+        .filter(|path| !path.starts_with(&records) && !is_source_path(workspace, path))
+        .cloned()
+        .collect();
+    if changed.is_empty() {
+        return Vec::new();
+    }
+    if staged.is_some_and(|staged| !staged.readable()) {
+        return vec![unchecked_finding(
+            "the git index cannot be read, so the staged code cannot be checked; a split index is not supported: run git update-index --no-split-index".to_string(),
+        )];
+    }
+    let held = Held {
+        workspace,
+        staged,
+        tracked: staged.and_then(Staged::tracked),
+    };
+    compared_findings(&held, effective, &changed)
+        .unwrap_or_else(|err| vec![unchecked_finding(err.detail)])
+}
+
+fn span(finding: &Value) -> String {
+    let line = |at: usize| finding["lines"][at].as_u64().unwrap_or_default();
+    let (first, last) = (line(0), line(1));
+    match finding["deleted"].as_u64() {
+        Some(removed) => format!("{first} ({removed} removed)"),
+        None if first == last => first.to_string(),
+        None => format!("{first} to {last}"),
+    }
+}
+
+fn numbered(spans: &[String]) -> String {
+    let one = spans.len() == 1 && !spans[0].contains(" to ");
+    let unit = if one { "line" } else { "lines" };
+    format!("{unit} {}", spans.join(", "))
+}
+
+fn text_of<'a>(finding: &'a Value, member: &str) -> &'a str {
+    finding[member].as_str().unwrap_or_default()
+}
+
+fn capped(name: &str, mut lines: Vec<String>) -> Vec<String> {
+    let rest = lines.len().saturating_sub(SAID_PER_NAME);
+    lines.truncate(SAID_PER_NAME);
+    if rest > 0 {
+        lines.push(format!("{name}: {rest} more, all of them in the JSON"));
+    }
+    lines
+}
+
+fn warning_lines(findings: &[Value]) -> Vec<String> {
+    let mut secrets = Vec::new();
+    let mut unexplained: BTreeMap<&str, (BTreeSet<&str>, Vec<String>)> = BTreeMap::new();
+    let (mut outside, mut unshared, mut unchecked) = (Vec::new(), Vec::new(), Vec::new());
+    for finding in findings {
+        match finding["code"].as_str() {
+            Some(CODE_UNEXPLAINED) => {
+                let entry = unexplained.entry(text_of(finding, "path")).or_default();
+                entry.0.insert(text_of(finding, "module"));
+                entry.1.push(span(finding));
+            }
+            Some(CODE_OUTSIDE) => outside.push(format!(
+                "{CODE_OUTSIDE}: {} is code no module covers; add it to the covers of a module",
+                text_of(finding, "path")
+            )),
+            Some(UNSHARED) => {
+                unshared.push(format!("{UNSHARED}: {}", text_of(finding, "detail")));
+            }
+            Some(UNCHECKED) => unchecked.push(format!(
+                "{UNCHECKED}: the staged code was not checked: {}",
+                text_of(finding, "reason")
+            )),
+            Some(SECRET_IN_SPEC) => secrets.push(format!(
+                "{SECRET_IN_SPEC}: {} line {} ({}): {}",
+                text_of(finding, "path"),
+                finding["line"],
+                text_of(finding, "rule"),
+                text_of(finding, "detail")
+            )),
+            _ => {}
+        }
+    }
+    let unexplained = unexplained
+        .into_iter()
+        .map(|(path, (modules, spans))| {
+            format!(
+                "{CODE_UNEXPLAINED}: {path} {} changed and no claim explains the change (module {}); have the agent call napl_propose",
+                numbered(&spans),
+                modules.into_iter().collect::<Vec<&str>>().join(", ")
+            )
+        })
+        .collect();
+    [
+        (SECRET_IN_SPEC, secrets),
+        (CODE_UNEXPLAINED, unexplained),
+        (CODE_OUTSIDE, outside),
+        (UNSHARED, unshared),
+        (UNCHECKED, unchecked),
+    ]
+    .into_iter()
+    .flat_map(|(name, lines)| capped(name, lines))
+    .map(|line| plain(&format!("napl precommit: {line}")))
+    .collect()
+}
+
+enum Outcome {
+    Refused(Value, i32),
+    Passed(Vec<Value>, Option<Staged>, Value),
+}
+
+fn first_refusal(
+    workspace: &Path,
+    paths: &BTreeSet<String>,
+    env: &HookEnv,
+    committed: bool,
+) -> Result<Outcome> {
+    let index = staged::open(workspace, env.index.as_deref()).map_err(unreadable)?;
+    let staged = index.as_ref();
+    let (policy, effective) = match gate_policy(workspace, staged)? {
+        Ok(read) => read,
+        Err((body, exit_code)) => return Ok(Outcome::Refused(body, exit_code)),
+    };
+    if paths.contains(POLICY_FILE) && undecided_bytes(workspace, policy.as_deref()).is_some() {
+        return Ok(Outcome::Refused(
+            refusal_body(
+                "policy-changed-undecided",
+                "policy-decision-absent",
+                "the policy file changed or was deleted, and the approvals the policy it replaces asks for are not recorded; run napl review, then commit again",
+                FINDINGS_EXIT,
+            ),
+            FINDINGS_EXIT,
+        ));
+    }
+    let secrets = secret_gate(workspace, staged, paths, committed)?;
+    if let Some(body) = secrets.refusal {
+        return Ok(Outcome::Refused(body, FINDINGS_EXIT));
+    }
+    if let Some(body) = prompt_refusal(workspace, &effective, env)? {
+        return Ok(Outcome::Refused(body, FINDINGS_EXIT));
+    }
+    let (unexplained, new) = spec_gate_on(workspace, staged, &effective, paths)?;
+    if let Some(body) = unexplained {
+        return Ok(Outcome::Refused(body, FINDINGS_EXIT));
+    }
+    let missing = unstaged_carriers(workspace, staged, paths)?;
+    if missing.is_empty() {
+        let mut new = new;
+        new.splice(0..0, secrets.warnings);
+        return Ok(Outcome::Passed(new, index, effective));
+    }
+    let mut body = refusal_body(
+        "store-objects-unstaged",
+        "closure-incomplete",
+        &format!(
+            "{} store file(s) hold objects this commit's napl state names and are neither staged nor tracked, so a clone could not read it; run git add {STORE_DIR}, then commit again",
+            missing.len()
+        ),
+        FINDINGS_EXIT,
+    );
+    body["missing"] = missing.iter().take(NAMED).map(|path| json!(path)).collect();
+    Ok(Outcome::Refused(body, FINDINGS_EXIT))
+}
+
+fn passed(paths: &BTreeSet<String>, new: Vec<Value>) -> CliResult {
+    let mut body = json!({"v": 1, "outcome": "success", "checked": paths.len()});
+    if !new.is_empty() {
+        body["findings"] = Value::Array(new);
+    }
+    emit(&body, 0)
+}
+
+pub fn run_precommit(cwd: &Path, args: &[String]) -> Result<CliResult> {
+    let workspace = resolve_workspace(cwd, args)?;
+    let paths = piped_paths(&workspace)?;
+    if let Err(err) = unattributed::signal(&workspace, &paths) {
+        eprintln!("napl precommit: cannot record the unattributed-change gap: {err}");
+    }
+    if let Err(err) = hooks_gone::signal(&workspace) {
+        eprintln!("napl precommit: cannot record the hooks-missing gap: {err}");
+    }
+    Ok(
+        match first_refusal(&workspace, &paths, &hook_env(cwd), false)? {
+            Outcome::Refused(body, exit_code) => {
+                for line in allow_lines(&body) {
+                    eprintln!("{line}");
+                }
+                emit(&body, exit_code)
+            }
+            Outcome::Passed(mut findings, staged, effective) => {
+                findings.extend(code_findings(
+                    &workspace,
+                    staged.as_ref(),
+                    &effective,
+                    &paths,
+                ));
+                for line in warning_lines(&findings) {
+                    eprintln!("{line}");
+                }
+                passed(&paths, findings)
+            }
+        },
+    )
+}
+
+pub fn run_postcommit(cwd: &Path, args: &[String]) -> Result<CliResult> {
+    let workspace = resolve_workspace(cwd, args)?;
+    let paths = piped_paths(&workspace)?;
+    let refused = match first_refusal(&workspace, &paths, &hook_env(cwd), true)? {
+        Outcome::Refused(body, _) => body,
+        Outcome::Passed(new, ..) => return Ok(passed(&paths, new)),
+    };
+    let gate = refused["outcome"].as_str().unwrap_or_default();
+    if let Err(err) = links::record_gap(&workspace, GAP, gate) {
+        if gate != STORE_UNUSABLE {
+            return Err(error(
+                OutcomeCode::IoError,
+                format!("the capture gap is not writable: {err}"),
+            ));
+        }
+    }
+    Ok(emit(
+        &json!({"v": 1, "outcome": GAP, "gate": gate, "detail": refused["detail"], "checked": paths.len()}),
+        0,
+    ))
+}
+napl-store tree v1 2115
+{"entries":[{"hash":"72c9ddad7da97d8fae16c7241b2e5ebba65f6cb600becb9c2a54075c08d87c0d","kind":"file","mode":33188,"name":"darwin.rs"},{"hash":"d6cd4fb51b35f6c721ac99d7288c7b73f311581775d3fc97f8d2ab3e482c31e9","kind":"file","mode":33188,"name":"darwin_sys.rs"},{"hash":"0153dd51cfb70f913ccdb6c3ddd0697376e41523e236b9528ecc7e36fc7246c7","kind":"file","mode":33188,"name":"decisions.rs"},{"hash":"d80db8da531330081b96d3a48f580f90b93e512cc4f4624c9d0b70be0992f869","kind":"file","mode":33188,"name":"hooks_gone.rs"},{"hash":"62b382bd048064dc5336e0fc43f01862feaedba028b5c0f8997c40606efb8083","kind":"file","mode":33188,"name":"index.rs"},{"hash":"d8c2f8a450a3a76643a089ba0aa291fe58c636fc247b0262d184900f0b8f4605","kind":"file","mode":33188,"name":"inflate.rs"},{"hash":"2b31eaa064e3e620b697944d76ef05a39b1a6e7a87244026e7bec00bc3110b91","kind":"file","mode":33188,"name":"mod.rs"},{"hash":"c84baf9883ef8e9dcdab5fa21fbf51caa2f10098dd4443149baef17b587eb0af","kind":"file","mode":33188,"name":"outside.rs"},{"hash":"a419a19f7e9af7a63384ed340dd0ecd56c7ab4d03cce2d9fa617c8b802328a39","kind":"file","mode":33188,"name":"policy.rs"},{"hash":"48e01fac43501625d9535e97e41f264b3d50279e64a69f0e1200fe7d44b0e44c","kind":"file","mode":33188,"name":"precommit.rs"},{"hash":"6f506e951dcf05be83979ccbf3bfef621b08fb8f67662421a25bf73fd76438b3","kind":"file","mode":33188,"name":"presence.rs"},{"hash":"892358797a69b92e7b73e4995796f0c927a6d0c0cc7efca2c6328799ac18177f","kind":"file","mode":33188,"name":"queue.rs"},{"hash":"1fc1df9b649c5de496415fb91d160479d732e4e2266ab87e204ccd12650eec2d","kind":"file","mode":33188,"name":"spec_gate.rs"},{"hash":"e66d566ada59c96f80f0d932fe69c751c3b1669a0ff3489e8dad75d1eec8c444","kind":"file","mode":33188,"name":"spec_sync.rs"},{"hash":"6545b6c226692757ce88d4f2aecf67f85bd0f484bb01b7eb70e37e0115b90bce","kind":"file","mode":33188,"name":"staged.rs"},{"hash":"7283a52ddec13581932d7fe2d33eb9cd41e8d7351f5b798dd7b78cdea5f02b96","kind":"file","mode":33188,"name":"surfaces.rs"},{"hash":"28065a415e91cb65d497a5e8d9a72618044102436e3a31d5d2676196a66f2842","kind":"file","mode":33188,"name":"unattributed.rs"}]}
+napl-store module-state v1 675
+{"attribution":{"promptHash":"dc9f1eab63275588599793aba7b3a33a2a0aef8d447bf9e2e9ecb9c8cc34c227","record":"6f6e4ea4ebd782a3ef4d37c8e08adaf57a473ee3408c17d66b533faef8432d33","stale":false},"contractVersion":5,"inputKey":"7a534f0b177bce981b82b2ffc482d0f4e38f4e58958c7fd15ca4e21bc40c0e10","module":"review","outputTree":"aeef01e03168df152a35fd2ffd1278389bb52da77293a7c85b04231e9c5a43c2","prompt":"9b3c864d488c5637b590e1becaff1b44a43b597989ee612a3e676213ed875f78","promptPath":"crates/napl/review.napl","sliceHash":"f701de463dff19f058a3be93fc0629b35ffa713fafdc48f6f10f101f54eaec18","surfaceHash":"39ebc7054faabbc1dd2c5d8a4bceab1bb7c92b15b2d257abddd1a0d67170de9e","target":"rust"}
+napl-store receipt v1 2627
+{"baseStateKey":"716f6640b1966c52491bba1d7e395a7f9e12472721778898c2d35b145e7e3af3","baseStoreSnapshot":"3663e06296be68f0364ae5bea65e6d69a54b4180a1681cc65655e4033fbccd0e","baseWorkspaceHash":"d580ff8e13714481fb32b7e59a916e64063c4358fc647955b583bb65dd84d81c","candidateTreeHash":"aeef01e03168df152a35fd2ffd1278389bb52da77293a7c85b04231e9c5a43c2","contractVersion":5,"inputKey":"7a534f0b177bce981b82b2ffc482d0f4e38f4e58958c7fd15ca4e21bc40c0e10","module":"review","outputManifest":[{"hash":"72c9ddad7da97d8fae16c7241b2e5ebba65f6cb600becb9c2a54075c08d87c0d","path":"crates/napl/src/review/darwin.rs"},{"hash":"d6cd4fb51b35f6c721ac99d7288c7b73f311581775d3fc97f8d2ab3e482c31e9","path":"crates/napl/src/review/darwin_sys.rs"},{"hash":"0153dd51cfb70f913ccdb6c3ddd0697376e41523e236b9528ecc7e36fc7246c7","path":"crates/napl/src/review/decisions.rs"},{"hash":"d80db8da531330081b96d3a48f580f90b93e512cc4f4624c9d0b70be0992f869","path":"crates/napl/src/review/hooks_gone.rs"},{"hash":"62b382bd048064dc5336e0fc43f01862feaedba028b5c0f8997c40606efb8083","path":"crates/napl/src/review/index.rs"},{"hash":"d8c2f8a450a3a76643a089ba0aa291fe58c636fc247b0262d184900f0b8f4605","path":"crates/napl/src/review/inflate.rs"},{"hash":"2b31eaa064e3e620b697944d76ef05a39b1a6e7a87244026e7bec00bc3110b91","path":"crates/napl/src/review/mod.rs"},{"hash":"c84baf9883ef8e9dcdab5fa21fbf51caa2f10098dd4443149baef17b587eb0af","path":"crates/napl/src/review/outside.rs"},{"hash":"a419a19f7e9af7a63384ed340dd0ecd56c7ab4d03cce2d9fa617c8b802328a39","path":"crates/napl/src/review/policy.rs"},{"hash":"48e01fac43501625d9535e97e41f264b3d50279e64a69f0e1200fe7d44b0e44c","path":"crates/napl/src/review/precommit.rs"},{"hash":"6f506e951dcf05be83979ccbf3bfef621b08fb8f67662421a25bf73fd76438b3","path":"crates/napl/src/review/presence.rs"},{"hash":"892358797a69b92e7b73e4995796f0c927a6d0c0cc7efca2c6328799ac18177f","path":"crates/napl/src/review/queue.rs"},{"hash":"1fc1df9b649c5de496415fb91d160479d732e4e2266ab87e204ccd12650eec2d","path":"crates/napl/src/review/spec_gate.rs"},{"hash":"e66d566ada59c96f80f0d932fe69c751c3b1669a0ff3489e8dad75d1eec8c444","path":"crates/napl/src/review/spec_sync.rs"},{"hash":"6545b6c226692757ce88d4f2aecf67f85bd0f484bb01b7eb70e37e0115b90bce","path":"crates/napl/src/review/staged.rs"},{"hash":"7283a52ddec13581932d7fe2d33eb9cd41e8d7351f5b798dd7b78cdea5f02b96","path":"crates/napl/src/review/surfaces.rs"},{"hash":"28065a415e91cb65d497a5e8d9a72618044102436e3a31d5d2676196a66f2842","path":"crates/napl/src/review/unattributed.rs"}],"receiptVersion":1,"sliceHash":"f701de463dff19f058a3be93fc0629b35ffa713fafdc48f6f10f101f54eaec18","target":"rust"}
+napl-store blob v1 22383
+module: "review"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 3
+      - 19
+    file: "crates/napl/src/review/mod.rs"
+    lines:
+      - 2
+      - 55
+    note: "the module owns the review directory, adopt.rs excepted, the local half of C-05, with its exit codes"
+  - promptLines:
+      - 30
+      - 34
+    file: "crates/napl/src/review/mod.rs"
+    lines:
+      - 71
+      - 147
+    note: "the registry takes the adopt, review, precommit, spec-sync and postcommit commands"
+  - promptLines:
+      - 36
+      - 78
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 103
+      - 517
+    note: "the policy file is read, checked and overlaid on the defaults, and the first failure in document order is reported"
+  - promptLines:
+      - 80
+      - 126
+    file: "crates/napl/src/review/presence.rs"
+    lines:
+      - 42
+      - 230
+    note: "the presence checks decide whether a person is at the terminal"
+  - promptLines:
+      - 80
+      - 126
+    file: "crates/napl/src/review/darwin.rs"
+    lines:
+      - 3
+      - 123
+    note: "the darwin facts of the ancestor walk that the presence checks read"
+  - promptLines:
+      - 80
+      - 126
+    file: "crates/napl/src/review/darwin_sys.rs"
+    lines:
+      - 7
+      - 91
+    note: "the darwin system calls behind the ancestor walk"
+  - promptLines:
+      - 128
+      - 142
+    file: "crates/napl/src/review/queue.rs"
+    lines:
+      - 31
+      - 232
+    note: "napl review lists the waiting items and takes the answer a person picks"
+  - promptLines:
+      - 144
+      - 155
+    file: "crates/napl/src/review/surfaces.rs"
+    lines:
+      - 432
+      - 487
+    note: "an approval or rejection writes the decision on the proposal"
+  - promptLines:
+      - 157
+      - 210
+    file: "crates/napl/src/review/queue.rs"
+    lines:
+      - 331
+      - 370
+    note: "the page shows each item with its sentences, claims and code lines"
+  - promptLines:
+      - 212
+      - 224
+    file: "crates/napl/src/review/queue.rs"
+    lines:
+      - 394
+      - 481
+    note: "lines nothing explains are listed apart on the page"
+  - promptLines:
+      - 226
+      - 265
+    file: "crates/napl/src/review/queue.rs"
+    lines:
+      - 234
+      - 329
+    note: "the questions a person is asked and what each answer is said to mean"
+  - promptLines:
+      - 267
+      - 286
+    file: "crates/napl/src/review/decisions.rs"
+    lines:
+      - 24
+      - 278
+    note: "decisions are recorded per subject and the judging of an approval follows the policy"
+  - promptLines:
+      - 288
+      - 298
+    file: "crates/napl/src/review/decisions.rs"
+    lines:
+      - 140
+      - 272
+    note: "the policy in force is the recorded one until its change is decided"
+  - promptLines:
+      - 300
+      - 339
+    file: "crates/napl/src/review/surfaces.rs"
+    lines:
+      - 33
+      - 403
+    note: "the surfaces without a terminal share the bars a decision passes"
+  - promptLines:
+      - 341
+      - 433
+    file: "crates/napl/src/review/spec_sync.rs"
+    lines:
+      - 40
+      - 888
+    note: "spec-sync checks a branch against the policy of its base commit"
+  - promptLines:
+      - 341
+      - 433
+    file: "crates/napl/src/review/spec_gate.rs"
+    lines:
+      - 56
+      - 288
+    note: "spec files are compared with the text a landing or shared proposal explains"
+  - promptLines:
+      - 435
+      - 508
+    file: "crates/napl/src/review/precommit.rs"
+    lines:
+      - 204
+      - 265
+    note: "precommit refuses a commit with an unanswered prompt or an undecided policy change"
+  - promptLines:
+      - 435
+      - 508
+    file: "crates/napl/src/review/staged.rs"
+    lines:
+      - 19
+      - 329
+    note: "the staged files are read from the git index without a git process"
+  - promptLines:
+      - 435
+      - 508
+    file: "crates/napl/src/review/index.rs"
+    lines:
+      - 3
+      - 111
+    note: "the git index is parsed to tell what is staged"
+  - promptLines:
+      - 435
+      - 508
+    file: "crates/napl/src/review/inflate.rs"
+    lines:
+      - 3
+      - 230
+    note: "the git objects the staged check reads are inflated in the tree"
+  - promptLines:
+      - 510
+      - 557
+    file: "crates/napl/src/review/precommit.rs"
+    lines:
+      - 760
+      - 997
+    note: "warnings about the staged code are printed before the commit and never refuse it"
+  - promptLines:
+      - 597
+      - 605
+    file: "crates/napl/src/review/unattributed.rs"
+    lines:
+      - 9
+      - 71
+    note: "postcommit records a capture gap when a commit went past the gate"
+  - promptLines:
+      - 597
+      - 605
+    file: "crates/napl/src/review/precommit.rs"
+    lines:
+      - 1098
+      - 1118
+    note: "the postcommit command checks the commit that went through"
+  - promptLines:
+      - 38
+      - 41
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 4
+      - 7
+    note: "plumbing: the imports of the policy reader, the content hash, the JSON value types and the contract version"
+  - promptLines:
+      - 38
+      - 38
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 9
+      - 9
+    note: "the policy is the file .napl/policy.json"
+  - promptLines:
+      - 43
+      - 44
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 10
+      - 10
+    note: "a policy-invalid refusal exits 36"
+  - promptLines:
+      - 46
+      - 46
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 11
+      - 11
+    note: "an unsupported-version refusal exits 24"
+  - promptLines:
+      - 39
+      - 39
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 12
+      - 12
+    note: "the policy is at most 64 KiB"
+  - promptLines:
+      - 51
+      - 54
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 13
+      - 14
+    note: "the approver list holds 1 to 32 entries and a principal id is at most 128 characters"
+  - promptLines:
+      - 52
+      - 53
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 15
+      - 15
+    note: "the roles an approver entry may name are reviewer, owner and contributor"
+  - promptLines:
+      - 50
+      - 72
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 17
+      - 24
+    note: "plumbing: the kinds of check a field can carry (boolean, integer range, choice, approver list, kind list, nested group)"
+  - promptLines:
+      - 51
+      - 54
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 26
+      - 30
+    note: "the review group holds minApprovals as an integer 1 to 10, approvers, and viaPr as a boolean"
+  - promptLines:
+      - 55
+      - 57
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 32
+      - 36
+    note: "the autoGuards group holds maxChangedSentences as an integer 0 to 1000, forbidKinds and forbidRemove as a boolean"
+  - promptLines:
+      - 58
+      - 58
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 38
+      - 38
+    note: "drift.ci is warn or block"
+  - promptLines:
+      - 59
+      - 72
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 40
+      - 45
+    note: "ci.pendingProposals holds proposed and approvedUnrealized, each warn or fail"
+  - promptLines:
+      - 50
+      - 72
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 47
+      - 79
+    note: "the top-level fields are mode, review, autoGuards, commitGate, drift, ci, excerpts, rawSync, preToolGate and localRetentionDays with their choices and ranges"
+  - promptLines:
+      - 56
+      - 57
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 81
+      - 81
+    note: "forbidKinds is a subset of spec, anchored and generated"
+  - promptLines:
+      - 77
+      - 78
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 83
+      - 89
+    note: "a policy failure carries an outcome, an exit code, a detail and the offending field"
+  - promptLines:
+      - 44
+      - 45
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 91
+      - 101
+    note: "plumbing: a problem pairs the dotted path of a field with the detail naming it"
+  - promptLines:
+      - 41
+      - 42
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 119
+      - 133
+    note: "the given fields overlay the defaults so the effective policy always has every field"
+  - promptLines:
+      - 44
+      - 45
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 135
+      - 141
+    note: "a field is named as a dotted path"
+  - promptLines:
+      - 43
+      - 45
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 143
+      - 149
+    note: "plumbing: a list of field names is spelled for an error detail"
+  - promptLines:
+      - 51
+      - 54
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 151
+      - 165
+    note: "an approver entry is author, role:reviewer, role:owner, role:contributor or principal:<id> with the id made of letters, digits, dot, underscore, at sign and hyphen, at most 128"
+  - promptLines:
+      - 44
+      - 45
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 167
+      - 191
+    note: "a list entry that is not allowed or that repeats an earlier one is a problem at its indexed path"
+  - promptLines:
+      - 50
+      - 72
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 193
+      - 215
+    note: "a boolean, an integer range or a choice field is checked against its rule"
+  - promptLines:
+      - 51
+      - 54
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 216
+      - 232
+    note: "the approver list needs 1 to 32 entries"
+  - promptLines:
+      - 56
+      - 57
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 233
+      - 241
+    note: "the forbidKinds list is a unique subset of the three kinds"
+  - promptLines:
+      - 50
+      - 72
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 242
+      - 244
+    note: "a nested group is checked field by field"
+  - promptLines:
+      - 42
+      - 43
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 246
+      - 262
+    note: "a group that is not an object, and a field that is not a policy field, are problems"
+  - promptLines:
+      - 44
+      - 45
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 264
+      - 347
+    note: "the byte offset of every field in the document is scanned so problems can be ordered by document order"
+  - promptLines:
+      - 44
+      - 45
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 349
+      - 367
+    note: "of all the problems the first in document order is the one reported"
+  - promptLines:
+      - 43
+      - 44
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 369
+      - 376
+    note: "a field problem is a policy-invalid failure with exit 36"
+  - promptLines:
+      - 39
+      - 39
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 378
+      - 387
+    note: "a policy over 64 KiB is invalid"
+  - promptLines:
+      - 39
+      - 40
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 388
+      - 392
+    note: "the policy is one JSON object"
+  - promptLines:
+      - 45
+      - 48
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 393
+      - 415
+    note: "a v that is an integer other than 1 is unsupported-version, and a missing or non-integer v is policy-invalid on v"
+  - promptLines:
+      - 42
+      - 43
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 416
+      - 424
+    note: "an unknown field, a wrong type or a value out of range is a problem"
+  - promptLines:
+      - 44
+      - 45
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 425
+      - 427
+    note: "the failure names the first offending field in document order"
+  - promptLines:
+      - 40
+      - 42
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 428
+      - 431
+    note: "the effective policy is the defaults overlaid with the given fields"
+  - promptLines:
+      - 75
+      - 76
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 466
+      - 479
+    note: "an absent policy file gives the defaults and no hash"
+  - promptLines:
+      - 38
+      - 39
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 480
+      - 482
+    note: "the policy file is parsed as the contract shapes it and its text must be UTF-8"
+  - promptLines:
+      - 75
+      - 76
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 483
+      - 484
+    note: "the hash of a policy is the SHA-256 of its input text"
+  - promptLines:
+      - 74
+      - 77
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 486
+      - 505
+    note: "a policy read holds v, source, policyHash, effective and headPolicyChanged, the last null when unknown"
+  - promptLines:
+      - 77
+      - 78
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 507
+      - 517
+    note: "a policy failure prints v, contractVersion, outcome, detail, exitCode, source and field"
+  - promptLines:
+      - 82
+      - 83
+    file: "crates/napl/src/review/presence.rs"
+    lines:
+      - 1
+      - 4
+    note: "plumbing: the imports of the presence checks, the terminal test, the path type and the JSON value type"
+  - promptLines:
+      - 97
+      - 101
+    file: "crates/napl/src/review/presence.rs"
+    lines:
+      - 6
+      - 18
+    note: "the harness markers are the eleven environment variable names the prompt lists"
+  - promptLines:
+      - 116
+      - 119
+    file: "crates/napl/src/review/presence.rs"
+    lines:
+      - 22
+      - 23
+    note: "the elicitation events are Elicitation and ElicitationResult, read from the two project settings files"
+  - promptLines:
+      - 82
+      - 83
+    file: "crates/napl/src/review/presence.rs"
+    lines:
+      - 26
+      - 33
+    note: "the result of the five checks: terminal, readable environment, markers, ancestors and elicitation hooks"
+  - promptLines:
+      - 85
+      - 87
+    file: "crates/napl/src/review/presence.rs"
+    lines:
+      - 145
+      - 147
+    note: "a terminal is present when standard input is a terminal and /dev/tty opens"
+  - promptLines:
+      - 97
+      - 101
+    file: "crates/napl/src/review/presence.rs"
+    lines:
+      - 211
+      - 216
+    note: "a set harness marker refuses with harness-markers"
+  - promptLines:
+      - 116
+      - 119
+    file: "crates/napl/src/review/presence.rs"
+    lines:
+      - 223
+      - 228
+    note: "a registered elicitation hook refuses with elicitation-hook"
+  - promptLines:
+      - 82
+      - 83
+    file: "crates/napl/src/review/presence.rs"
+    lines:
+      - 229
+      - 230
+    note: "no refusal is returned when none of the five checks fails"
+  - promptLines:
+      - 344
+      - 344
+    file: "crates/napl/src/review/spec_sync.rs"
+    lines:
+      - 886
+      - 886
+    note: "the workspace comes from --workspace"
+  - promptLines:
+      - 23
+      - 26
+    file: "crates/napl/src/review/outside.rs"
+    lines:
+      - 8
+      - 57
+    note: "outside.rs names the changed files that lie outside every module, which precommit and the ci module report"
+  - promptLines:
+      - 60
+      - 62
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 56
+      - 57
+    note: "preToolGate is off or commit and localRetentionDays is a whole number from 1 to 3650"
+  - promptLines:
+      - 64
+      - 67
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 60
+      - 79
+    note: "the three values napl would ignore are refused, each with what works instead"
+  - promptLines:
+      - 69
+      - 72
+    file: "crates/napl/src/review/policy.rs"
+    lines:
+      - 448
+      - 464
+    note: "a held policy reads a refused value as its default so every other field still binds"
+  - promptLines:
+      - 349
+      - 355
+    file: "crates/napl/src/review/spec_sync.rs"
+    lines:
+      - 132
+      - 166
+    note: "a base policy holding a refused value is read as held and each value is a policy-value-refused warning"
+  - promptLines:
+      - 319
+      - 324
+    file: "crates/napl/src/review/surfaces.rs"
+    lines:
+      - 72
+      - 99
+    note: "a linked prompt is shown as the scrub preview answers it"
+  - promptLines:
+      - 388
+      - 390
+    file: "crates/napl/src/review/spec_sync.rs"
+    lines:
+      - 528
+      - 533
+    note: "an adoption that counts under the base policy stands in for the recorded prompt in the comparison with the base"
+  - promptLines:
+      - 388
+      - 389
+    file: "crates/napl/src/review/spec_gate.rs"
+    lines:
+      - 56
+      - 62
+    note: "the standing adoptions stand in for the recorded prompts"
+  - promptLines:
+      - 454
+      - 464
+    file: "crates/napl/src/review/precommit.rs"
+    lines:
+      - 536
+      - 619
+    note: "the secret gate refuses a listed prompt whose added line the spec rules match, with the entry that allows it, judged from the staged config"
+  - promptLines:
+      - 465
+      - 469
+    file: "crates/napl/src/review/precommit.rs"
+    lines:
+      - 464
+      - 470
+    note: "a line is added when the committed file holds it fewer times than the staged one"
+  - promptLines:
+      - 485
+      - 486
+    file: "crates/napl/src/review/precommit.rs"
+    lines:
+      - 228
+      - 240
+    note: "older prompts are those outside the running turn"
+  - promptLines:
+      - 69
+      - 72
+    file: "crates/napl/src/review/decisions.rs"
+    lines:
+      - 183
+      - 187
+    note: "the policy in force is read as held, a refused value at its default"
+  - promptLines:
+      - 319
+      - 324
+    file: "crates/napl/src/review/queue.rs"
+    lines:
+      - 290
+      - 295
+    note: "a linked prompt of a proposal is clipped after preview where it is clipped, and shown as preview_whole answers it where it is not"
+  - promptLines:
+      - 319
+      - 324
+    file: "crates/napl/src/review/queue.rs"
+    lines:
+      - 432
+      - 433
+    note: "a prompt of the page of unexplained lines is shown through preview and clipped"
+  - promptLines:
+      - 323
+      - 324
+    file: "crates/napl/src/review/queue.rs"
+    lines:
+      - 435
+      - 442
+    note: "the reason of an answer without an amendment is shown as a preview"
+  - promptLines:
+      - 27
+      - 28
+    file: "crates/napl/src/review/hooks_gone.rs"
+    lines:
+      - 234
+      - 275
+    note: "signal is the check precommit makes on the harness configuration"
+  - promptLines:
+      - 27
+      - 28
+    file: "crates/napl/src/review/mod.rs"
+    lines:
+      - 6
+      - 6
+    note: "the review directory declares hooks_gone"
+  - promptLines:
+      - 559
+      - 560
+    file: "crates/napl/src/review/precommit.rs"
+    lines:
+      - 1071
+      - 1073
+    note: "precommit runs the hooks-missing signal after the first one and only prints its failure, so it refuses nothing and changes no exit code"
+  - promptLines:
+      - 561
+      - 564
+    file: "crates/napl/src/review/hooks_gone.rs"
+    lines:
+      - 108
+      - 126
+    note: "the project configuration names the server in the mcp_file of that harness alone, an mcp_servers.napl table for Codex and mcpServers/napl otherwise"
+  - promptLines:
+      - 561
+      - 564
+    file: "crates/napl/src/review/hooks_gone.rs"
+    lines:
+      - 132
+      - 139
+    note: "set up by any of the hooks doctor finds registered, or by the named server"
+  - promptLines:
+      - 564
+      - 565
+    file: "crates/napl/src/review/hooks_gone.rs"
+    lines:
+      - 247
+      - 254
+    note: "set up too where one of the newest 256 segments holds a hook event of that harness"
+  - promptLines:
+      - 565
+      - 567
+    file: "crates/napl/src/review/hooks_gone.rs"
+    lines:
+      - 129
+      - 131
+    note: "registered when doctor does not miss the prompt event in the project and local hook files, disabled or not, or for Claude Code when a napl plugin is enabled"
+  - promptLines:
+      - 566
+      - 567
+    file: "crates/napl/src/review/hooks_gone.rs"
+    lines:
+      - 140
+      - 150
+    note: "the Codex project config.toml counts for the prompt hook and for having been set up"
+  - promptLines:
+      - 567
+      - 574
+    file: "crates/napl/src/review/hooks_gone.rs"
+    lines:
+      - 83
+      - 106
+    note: "the user and managed files looked at, all below the home directory or fixed paths, so a configuration moved by a variable is not read"
+  - promptLines:
+      - 574
+      - 575
+    file: "crates/napl/src/review/hooks_gone.rs"
+    lines:
+      - 129
+      - 131
+    note: "only the missing events are asked, so a disabled or untrusted hook counts as registered"
+  - promptLines:
+      - 577
+      - 579
+    file: "crates/napl/src/review/hooks_gone.rs"
+    lines:
+      - 264
+      - 272
+    note: "set up and not registered records one hooks-missing gap and leaves the marker in the data directory"
+  - promptLines:
+      - 578
+      - 579
+    file: "crates/napl/src/review/hooks_gone.rs"
+    lines:
+      - 225
+      - 232
+    note: "the detail names the harness, its native prompt hook and the command"
+  - promptLines:
+      - 580
+      - 581
+    file: "crates/napl/src/review/hooks_gone.rs"
+    lines:
+      - 267
+      - 270
+    note: "while the marker stands nothing more is recorded unless the hooks came back"
+  - promptLines:
+      - 581
+      - 581
+    file: "crates/napl/src/review/hooks_gone.rs"
+    lines:
+      - 241
+      - 246
+    note: "a hook found registered removes the marker"
+  - promptLines:
+      - 581
+      - 584
+    file: "crates/napl/src/review/hooks_gone.rs"
+    lines:
+      - 204
+      - 223
+    note: "recorded again where a prompt of the harness was captured after the marker and a configuration file changed after that prompt"
+  - promptLines:
+      - 582
+      - 584
+    file: "crates/napl/src/review/hooks_gone.rs"
+    lines:
+      - 177
+      - 197
+    note: "when a hook file of the harness last changed, its directory standing in for a missing own file"
+  - promptLines:
+      - 584
+      - 587
+    file: "crates/napl/src/review/hooks_gone.rs"
+    lines:
+      - 255
+      - 263
+    note: "an unreadable file records nothing and is said on standard error where the harness is set up or the file is the project one"
+  - promptLines:
+      - 587
+      - 588
+    file: "crates/napl/src/review/hooks_gone.rs"
+    lines:
+      - 264
+      - 266
+    note: "a workspace never set up for a harness records nothing"
+  - promptLines:
+      - 588
+      - 589
+    file: "crates/napl/src/review/hooks_gone.rs"
+    lines:
+      - 11
+      - 18
+    note: "at most 256 segments, and the managed files are fixed"
+napl-store event v1 158
+{"content":"a6cb5d088bb4391c7507b2869d8020ab625eab0f8fc66d00e15e8ae70e296690","parents":["93f0bd920c5b2f68e8d9ea3c72b64f39014f303ab8b55d435a11d645761a74ce"]}
+napl-store blob v1 36968
+---
+module: review
+deps: [napl, mcp, proposals, verdicts, kinds, reconcile]
+targets: [rust]
+---
+# review: the review surface and policy reader
+
+This module owns the directory `src/review/`, the local half of C-05:
+`napl review`, which a person uses to decide open proposals, policy
+changes and the direction of drift verdicts, the two approval surfaces
+that are not a terminal, `napl spec-sync`, which checks a branch against
+the policy of its base commit, `napl precommit`, which refuses a commit
+that would go past a gate, and `napl postcommit`, which records that one
+did. It is not the frozen I-07 or I-10 interface. What an approval
+writes and how a proposal lands belong to the proposals module.
+
+Use the public API of the napl module, of the napl-store crate and of the
+proposals module: the workspace discovery and the `--workspace`
+resolution, the command table types, the canonical JSON writer, the
+contract version, `hash::content_hash`, the amendment engine of `mcp`,
+the event store's clock and links, the proposal records, states and
+landing, the standing verdicts of the `verdicts` module and the comparison
+of the `reconcile` module, which alone decides whether a changed line is
+explained. Do not reimplement their types or logic.
+
+## Files
+
+`staged.rs` reads the git index and object database, `inflate.rs` the
+zlib streams in them, `spec_gate.rs` holds the spec comparison that
+`precommit` and `spec-sync` share, and `outside.rs` the changed files that
+lie outside every module, which `precommit` and the ci module report.
+`hooks_gone.rs` holds the check that `precommit` makes on the harness
+configuration. `adopt.rs` belongs to the adopt module.
+
+## Registration
+
+The registry projection `src/lib.rs` declares `review` and extends the
+registry from its command table, which holds `adopt`, `postcommit`,
+`precommit`, `review` and `spec-sync`.
+
+## The policy file
+
+The policy is `.napl/policy.json`, read exactly as the I-10 contract
+shapes it: UTF-8 JSON, at most 64 KiB, one object whose `v` is the
+integer 1 and whose other fields are optional and default as I-10
+says. An absent field takes its default; the effective policy always
+has every field. An unknown field, a wrong type, a value out of range
+and the old scalar `ci.pendingProposals` are all `policy-invalid`,
+exit 36, and the error names the first offending field in document
+order as a dotted path (`review.approvers[1]`). A `v` that is an
+integer other than 1 is `unsupported-version`, exit 24, and is judged
+before any other field. A missing or non-integer `v` is
+`policy-invalid` on `v`.
+
+The fields and their checks are: `mode` (`review` or `auto`),
+`review.minApprovals` (integer 1 to 10), `review.approvers` (1 to 32
+unique entries, each `author`, `role:reviewer`, `role:owner`,
+`role:contributor` or `principal:<id>` with the id made of letters,
+digits, dot, underscore, at sign and hyphen, at most 128), `review.viaPr`
+(boolean), `autoGuards.maxChangedSentences` (integer 0 to 1000),
+`autoGuards.forbidKinds` (unique subset of `spec`, `anchored`,
+`generated`), `autoGuards.forbidRemove` (boolean), `commitGate`
+(`undispositioned` or `off`), `drift.ci` (`warn` or `block`),
+`ci.pendingProposals.proposed` and `ci.pendingProposals.approvedUnrealized`
+(`warn` or `fail`), `excerpts` (`none` or `rationale`), `rawSync`
+(boolean), `preToolGate` (`off`, the default, or `commit`) and
+`localRetentionDays` (integer 1 to 3650, default 90).
+
+Three values napl would accept and then ignore are `policy-invalid`, each
+with what works instead: `review.viaPr: true` (name who must approve in
+`review.approvers`), `rawSync: true` (raw prompts never sync) and
+`excerpts: "prompt"` (use `rationale` or `none`). Every reader parses the
+policy the same way, so a committed policy that holds one is reported by
+each of them. The two exceptions are the policies a change is judged by,
+the policy in force, the approved text, and the policy of a base commit:
+there a refused value reads as its default and every other field still
+binds, so an approval it asks for is never lost.
+
+A policy read is `{v, source, policyHash, effective, headPolicyChanged}`:
+the source (`working-tree`, `base-commit` or `base-absent`), the SHA-256
+of the input text or null for defaults, the effective policy and a
+boolean or null. A policy failure prints `{v, contractVersion, outcome,
+detail, exitCode, source, field}` and exits with its code.
+
+## The presence checks
+
+`napl review` runs five checks, in this order, before it reads a policy,
+lists a proposal or writes anything, and the first that fails refuses.
+
+- A terminal: standard input must be a terminal and `/dev/tty` must
+  open, so a process with no controlling terminal, a pipe, a file or
+  `yes` on standard input refuses with `no-controlling-terminal`.
+- A readable environment: the process environment must be readable,
+  else `presence-unverifiable`. The check fails closed. Linux reads
+  `/proc/self/environ`. macOS asks `sysctl` for `KERN_PROCARGS2` and
+  looks for markers in every string after the executable path, argument
+  words included, so no reading of the buffer layout can hide one; a
+  buffer that does not parse, or that the kernel filled to its end, is
+  unreadable. On any other system the refusal says that napl checks
+  presence only on Linux and macOS, and it comes before the terminal
+  check.
+- Harness markers: any of `AI_AGENT`, `CLAUDECODE`,
+  `CLAUDE_CODE_ENTRYPOINT`, `CODEX_MANAGED_BY_NPM`, `CODEX_SANDBOX`,
+  `COPILOT_AGENT`, `CURSOR_AGENT`, `CURSOR_TRACE_ID`,
+  `GITHUB_COPILOT_CLI`, `NAPL_HARNESS` or `OPENCODE` set to a non-empty
+  value refuses with `harness-markers`.
+- A harness ancestor: walking the parent chain, a process named
+  `claude`, `codex`, `copilot`, `cursor-agent` or `gemini`, by its
+  command name or by the base name of either of the first two words of
+  its command line, refuses with `harness-ancestor`. Linux walks
+  `/proc`. macOS walks up to `launchd` with the short process record of
+  `proc_pidinfo`, which every user may read, and `KERN_PROCARGS2` for the
+  command line, and a walk that cannot read every ancestor refuses with
+  `presence-unverifiable` unless it found a harness or a marker. The
+  kernel withholds the command line of another user's process, so one
+  such ancestor passes only when it runs as the superuser and
+  `proc_pidpath` names a program that sits between a terminal and a
+  shell: `/usr/bin/login`, `/usr/bin/su`, `/usr/bin/sudo`,
+  `/usr/sbin/sshd`, and under `/usr/libexec` the programs `sshd-auth`,
+  `sshd-keygen-wrapper` and `sshd-session`.
+- An elicitation hook: the project's `.claude/settings.json` or
+  `.claude/settings.local.json` registering a non-empty `Elicitation` or
+  `ElicitationResult` hook under `hooks` refuses with `elicitation-hook`.
+  A file that does not parse but names either event also refuses.
+
+A refusal prints `{v, contractVersion, outcome: review-refused, reason,
+detail, exitCode}` and exits 37. These checks raise the bar and are not
+a boundary: under `approvers: ["author"]` a person-less process that
+strips its markers and its ancestry and allocates a pseudo-terminal is
+indistinguishable from a person, and these checks claim to close nothing
+they cannot close.
+
+## napl review
+
+`napl review [--workspace <path>]` resolves the workspace, runs the
+presence checks, reads the working-tree policy (advisory, I-10 section
+2) and goes through what is open: each proposal that is in `conflict`, or
+is `proposed` and lacks this principal's approval, or, where
+`.napl/remote.json` names a hosted copy, is approved, not landed and lacks
+this principal's approval, sorted by id, then the policy file when its
+content is not the content last approved, then each drift verdict that
+awaits a direction, sorted by sentence.
+
+Before anything it asks, it names each other live checkout of the
+repository that holds waiting drafts, with its path and the count, also
+when nothing waits here. The checkouts are those `event_store::checkouts`
+knows.
+
+### What it writes of a proposal
+
+To standard error go the module, the rationale, the text of each linked
+prompt this machine still holds, the overlaps of a conflict and the
+sentences the proposal removes and adds against the module as it stands. A
+proposal that holds claims alone changes no sentence, so in place of them
+it shows each claimed sentence, the claimed paths and line ranges as they
+stand now and the text of those lines, or that a claimed file is deleted
+or empty. A claimed sentence the module no longer says is marked as claiming nothing, and claimed ranges that were
+rewritten since the draft are counted and said not to be claimed. Control
+characters and characters that reorder text are replaced or dropped first,
+so nothing an agent wrote drives the terminal.
+
+### The page
+
+When two or more proposals are `proposed` and can each be shown in full,
+they come first, as numbered pages of at most ten entries. A proposal is
+too long to be shown in full when its entry on the page passes 4000
+characters, claimed lines that cannot be read included. A page prints each
+prompt clipped to 300 characters and everything else whole.
+
+Two or more of those proposals that hold claims alone and belong to one
+module are one entry, `[n] <count> proposals claim code for <module>: the
+requirement text does not change`; a lone one has the entry of any other
+proposal. The entry quotes each claimed sentence once, under it every
+claimed path, line range and the text of those lines as they stand, a range
+that several of them claim for one sentence only once, a sentence the module
+no longer says marked as above and a deleted or empty file said to be so.
+Then, for each of them, come its id, reason, clipped prompts, the note a
+single view would give and how much of what it claimed will not be claimed.
+The 4000 characters bound this entry too: the proposals that would push it
+past them are in a further entry of the same kind, so no entry is cut, and
+one that would be alone there has the entry of any other proposal. A
+proposal whose claimed lines cannot be read is never in such an entry, and
+nor is one that changes a sentence, one in conflict or one approved already.
+An entry counts as one of the ten; the page heading and every other count
+count proposals.
+
+A page takes one answer:
+
+- `a` or `r` followed by numbers, or `all`, approves or rejects those, and
+  both may stand in one answer (`a 1 3 r 2`). `all` means every number of
+  the page still open. The number of an entry that holds several proposals
+  answers for each of them.
+- A number alone opens that proposal as the single view below, with edit
+  and skip, after which the page asks again about what is left. An entry of
+  several opens them one at a time, so some can be approved and others
+  rejected or skipped, and it stays open while any of them waits.
+- An empty line or `s` leaves the rest waiting, and so does the end of
+  input.
+- Anything else, a number that is not open and two verbs for one number
+  decide nothing and the question is asked again.
+
+Each approved or rejected proposal gets its own decision object, as in the
+single view. A proposal whose text, state, claimed lines or module changed
+since the page was printed is not decided: the review says so and lists it
+under `skipped` with `reason: changed-since-shown`, and the others of the
+same answer are decided. A change the same answer or an earlier one made to
+the module does not count while the proposal would print as it did. The
+proposals of one entry are all compared before the first of them is decided,
+so claiming the same lines does not count as a change to each other. Each
+page is read when it is printed.
+
+A proposal in conflict, one approved already, one too long to be shown in
+full, the policy and every verdict are never part of an answer for
+several. They are asked about one at a time after the pages, as is a lone
+`proposed` proposal.
+
+### Lines nothing explains
+
+After the proposals, and before the question of the last page, the review
+lists the changed lines that the `reconcile` module finds unexplained and
+no open proposal claims, in a file that a prompt answered with anything but
+`amended` changed: the path and lines, and the id, clipped text,
+disposition and reason of the newest such prompt. It asks nothing about
+them. Which of several prompts changed one line is not recorded, so the
+newest is named. When the comparison cannot be made the review says why.
+
+For the policy it writes the new text, or that the
+file was deleted. Control characters and characters that reorder text are
+replaced or dropped first, so nothing an agent wrote drives the terminal.
+
+### The questions
+
+For a proposal that is approved already it asks only `add your approval
+(y) or skip (s)?`, and adding one writes nothing but the decision. For any
+other it asks `approve (y), reject (n), edit (e) or skip (s)?` and reads
+one line from standard input: `y` or `yes` approves, `n` or `no` rejects,
+`e` or `edit` edits, anything else skips, and the end of input skips the
+rest. A policy item and a proposal of claims alone offer no edit. Each
+proposal is read again when its turn comes, because the approval before it
+may have moved the module. A verdict item shows the judge's
+verdict, the judge, the sentence, the evidence and the claimed lines, and
+asks `update the spec (u), update the code (c), accept the divergence (a)
+or skip (s)?`; the person's answer is recorded as a direction decision,
+and napl says neither which side is wrong nor which answer to give. A
+verdict replaced since it was shown is reported and left for the next
+review. When the verdicts cannot be read the review says so and goes on. A proposal in conflict cannot be
+approved and is asked about again. An edit asks for a replacement for each
+sentence the ops carry, an empty line keeping it, sends the changed ops
+through the amendment engine against the same base, and shows the result
+for a decision. A refused edit says why and changes nothing.
+
+It prints one canonical JSON object on standard output and exits 0: the
+outcome `reviewed` or `nothing-to-review`, the count of open items, the
+decisions written (each with the decision's name, the proposal id, its
+subject, outcome and whether the policy is now satisfied), the skipped
+subjects and the policy read. An entry whose approval satisfied the policy
+also carries `realized`, the prompt path that now holds the prose,
+`landed`, the transition of an anchored or spec module, `superseded`, or
+`unrealized` with the reason nothing was written. A landed entry that could
+not make every claim lists them as `unclaimed`, as the proposals module
+describes, those an adopted merge dropped included.
+
+An item is satisfied when at least `review.minApprovals` distinct
+principals hold an `approved` decision on it with a surface other than
+`auto-policy`, each matching an `approvers` entry: `author` matches any
+local principal, `principal:<id>` matches that principal, and a `role:`
+entry matches none because roles resolve only in hosted mode. A proposal
+is also satisfied by an `auto-policy` decision while the policy in force
+says `mode: auto` and its guards still pass. A policy that does not parse
+stops the review with its failure and writes nothing.
+
+## Decisions
+
+A decision is the I-07 object `{v: 1, subject: {kind, id}, outcome,
+principal, surface, at, durationMs?}`. The subject is the name of the
+proposal object, or, for the policy, the SHA-256 of the policy file's
+text or `absent` when the file was deleted, or, for a direction, the
+name of the verdict object. The outcome is `approved`, `rejected` or
+`edited`, or `update-spec`, `update-code` or `accept-divergence` for a
+verdict, and the surface `tty`, `elicitation`, `ide` or `auto-policy`. `at` is the
+wall clock and `durationMs` runs from the moment the item was shown; both
+come from the event store's clock, are recorded and never read back to
+decide anything. An approval is a `decision` object in the store; a
+rejection or an edit stays on this machine.
+
+Every decision a person makes here, through `napl review`, the editor or an
+elicitation, is also written to the private decisions directory of this
+workspace, under the name of its object: an approval, a rejection, an edit,
+a direction and a policy decision. `napl-sync` attests only those. An
+auto-policy approval, an answered question noted by an agent, and a decision
+that arrived by git, `pull` or CI are never written there.
+
+## The policy in force
+
+The record `.napl/store/policy` holds, on its first line, the blob of the
+policy text last approved, or `absent` when the defaults are in force, and
+then the names of the decisions on it and on a change still waiting. A
+change, the deletion of the file included, is judged by the policy it
+replaces: `minApprovals` and `approvers` come from the text on the first
+line, never from the new file. When enough approvals are recorded the new
+text takes the first line. Writing the record and the objects it names holds
+the publication lock the napl module describes. `mode: auto` lands nothing until the file that
+says it is the one in force.
+
+## The surfaces without a terminal
+
+`surfaces::decide(workspace, proposal, approve, surface)` records a
+person's approval or rejection of one proposal made on a surface that is
+not a terminal, `elicitation` or `ide`, with that surface on the
+decision, and lands an approval as `napl review` does. It runs every
+presence check of `napl review` that applies: the environment must be
+readable and no harness marker or harness ancestor may be present, on
+both surfaces, and for `elicitation` the project must register no
+elicitation hook. Only the terminal check does not apply. A refusal is an
+error whose detail starts `review-refused` and names the reason. A policy
+that does not parse, a proposal that waits for no decision from this
+principal and a surface it does not know refuse the same way. A proposal
+in conflict can only be rejected, and one already approved can only take
+another approval.
+
+`surfaces::offer(workspace, id)` builds what a person is shown: the
+module, the rationale, the linked prompts and the sentences removed and
+added, with control and text-reordering characters replaced, and a
+fingerprint of the proposal as shown. A page and an approval
+prompt show each linked prompt as `preview` of the scrub module answers
+it, clipped, and a single view as `preview_whole` answers it, invisible
+format characters removed first; when it answers nothing, its one sentence
+stands in place of the prompt. The reason of an answer without an amendment
+is shown as a preview. For a proposal of claims alone it
+asks whether the lines are what the sentences describe and shows the
+sentences, the claimed lines and their text, never an empty change. A
+decision made against an offer whose proposal, rationale, claimed lines or
+module changed since is refused. A proposal too long to show whole, or
+whose claimed lines cannot be read, is offered to no one through `offer`.
+The editor lens takes the same fingerprint from `surfaces::shown_as`, with
+no such bound, because its client can open a long diff as a document. The
+`note` of its command comes from `surfaces::lens_note`: for a proposal of
+claims alone it holds the sentences, the claimed lines and their text,
+since `added`, `changed` and `removed` are empty.
+
+A harness that launches the server is a harness ancestor and sets its
+markers, so inside Claude Code, Codex or another listed harness these
+surfaces refuse, and approval is `napl review` in the person's own
+terminal. That is the intended outcome, not a gap to loosen.
+
+## napl spec-sync
+
+`napl spec-sync (--base-policy <file|-> | --base-policy-absent)
+[--workspace <path>]` is the local half of the CI check. Exactly one
+input is required; neither or both prints `policy-input-absent` and
+exits 2. The base input is the policy of the base commit, a file or
+standard input, parsed as above with source `base-commit`; with
+`--base-policy-absent` the defaults apply with source `base-absent`. A
+base policy that fails to parse stops with its failure, exit 36 or 24,
+except for the three values napl refuses: a base that holds one is read as
+the policy in force is, that value at its default and every other field
+binding, so a repository that committed one is not locked. Each such value
+is a warning finding `policy-value-refused` with `path`, `field` and
+`detail`, and the same objects are the policy read's `warnings`, absent when
+there are none, which is how `napl ci drift` says it too. The pull request
+that repairs the policy is a policy change like any other and passes once the
+base policy's approval of it is recorded; one that adds such a value fails as
+any unapproved policy change does.
+A relative file is resolved from the current directory.
+
+The head policy, the working tree's `.napl/policy.json`, is never
+evaluated. It is compared byte for byte with the base input to set
+`headPolicyChanged`; a file the base has and the head lacks is a change.
+When it changed and the decisions recorded for the head's content do not
+satisfy the base policy's `minApprovals` and `approvers`, the finding
+`policy-changed-undecided` fails the check. Of the proposals only those
+with a ref file count, since a private draft never reaches CI: one the
+base policy finds approved is `approvedUnrealized`, any other is
+`proposed`, and a state with proposals gives the finding
+`pending-proposals` at the level the base policy sets in
+`ci.pendingProposals`. The output is `{v, outcome, policy, findings,
+notEvaluated}`, with outcome `success` or `findings`. A failing level
+exits 1, and a warning keeps the outcome `success` and exit 0. A shared
+claims-only proposal, as the reconcile module tells it, is counted apart:
+`pending-proposals` with `state: claims-only`, always a warning whatever
+the policy says, because it changes no sentence.
+`notEvaluated` lists `transition-undecided` and `fsck-failed`, which
+this command does not compute.
+
+It also checks the spec files against the store at the same state, the
+working tree's files against its store head, which in CI is the head
+commit. A `.napl` file whose text differs from every prompt the store
+records for its module, line endings, trailing blanks and runs of blank
+lines set aside, and that no shared proposal explains, is the failing
+finding `spec-unexplained`, and so is a recorded module whose file is
+gone. It holds for every module kind. This comparison is the only one: the
+intent diff of the ci module and the answers of the mcp module call it for
+the workspace. An adoption that counts under the base policy, as the adopt
+module says, stands in for the recorded prompt of its module, here and in
+the comparison with the base snapshot. A module the store has no record
+of is `spec-new`. It is a warning, except where the ci module runs the
+check with a base snapshot and the base commit does not already hold that
+file with the same text: there it fails until a shared proposal, other
+than a claims-only one, holds the file's text, so a new hand-written spec
+blocks like a changed one. A landing a person approved records the module,
+so it is not new. A prompt an earlier pull request merged unrecorded
+warns in every later one until it is recorded or a person adopts it, and
+texts compare with line
+endings, trailing blanks and runs of blank lines set aside. The check reads
+the base commit's file from the git objects itself, loose or packed,
+spawning nothing. Without a base to compare, in a local run, with no base
+commit given or where its objects were not fetched, the finding is what it
+is without the comparison, a failure against a base snapshot and a warning
+otherwise, and says that the base commit was not compared. Where the base has
+no store, as in the pull request that adopts napl, it warns. No policy
+field changes either level. An open proposal explains a file when composing the open
+proposals the file holds onto a recorded prompt, in the order a commit
+lands them, gives that file. A state recorded before the store kept
+prompt text is compared by its prompt body hash, and there a proposal
+explains the file when its result is the file.
+
+The ci module runs the same check with a base snapshot, the spec head at
+the merge base, or with none when the base has no store, and then nothing
+is left unevaluated. The store is checked as `napl fsck` checks it, and a
+failure is the finding `fsck-failed`. The spec the branch would land is
+compared with the base snapshot, module by module and sentence by sentence
+over the prose without docs fences, a module committed for several targets
+read as one. A sentence added must be in the result of a proposal that the
+provenance of a transition new on the branch names and that the base policy
+finds approved, and a sentence removed must be one such a proposal removes;
+otherwise the module gets the finding `transition-undecided`, naming the
+new transitions of the module and up to five of the sentences each way. It
+judges what would land, so a sentence written and later removed does not
+fail, and a spec sentence lost by keeping one side of a conflicted HEAD
+does. The finding only warns when the base has no store, or when the module
+is gone and a removal transition on the branch took it, since a removal
+records no decision. An unreadable history is a failing finding, never a
+pass.
+
+The public functions this gives the ci module are the base policy input and
+its evaluation, the transitions new since a base, the provenance of a
+transition, the sentence changes between two snapshots, the files outside
+every module and the check itself.
+
+## napl precommit
+
+`napl precommit [--workspace <path>]` reads the staged path list on
+standard input, one repository-relative path per line, deletions
+included, and judges what the commit would hold, which is the git index,
+the one `GIT_INDEX_FILE` names while git commits, and never an unstaged
+edit. It reads that index and the loose and packed objects it names
+itself, spawning nothing. Outside a git repository the working files
+stand for the index. It runs six gates in order. The first that refuses
+prints its body and exits 1. A policy that does not parse stops it with
+that failure.
+
+The policy of the commit gate is the staged `.napl/policy.json`, which
+for a file nobody staged is the committed one, and the defaults when the
+index holds none or cannot be read. A file on disk that differs from the
+staged one only in its line endings is read in its place.
+
+- `policy-changed-undecided`: the list names `.napl/policy.json` and the
+  staged file, or its absence, is not the policy in force.
+- `secret-in-spec`: a listed `.napl` file holds, in a line this commit adds,
+  what the `scrub` module's spec rules match. The findings name path, line
+  and rule, never the text, and the refusal says how to go on: remove it;
+  for a denied word, take it off `deny` in `.napl/redact.json`; and for a
+  match of the classes `secret` or `private-key` that is not a secret, add
+  the entry that allows it to `allowInSpec` there and `git add` the file. A
+  failing finding of those classes holds the entry as `allow`, `{path, rule,
+  sha256}`, and each entry is also printed once on standard error. The
+  entries are judged from the staged `.napl/redact.json`, so one commit holds
+  both the text and its entry, and an entry that is not staged counts for
+  nothing; the deny list is read from the working tree. A line
+  is added when the committed file of that path holds it fewer times than
+  the staged one, counting also the lines of listed prompts the commit
+  removes, so a renamed prompt adds nothing. The committed files are those
+  of HEAD, of the merged heads while a merge is being committed, and of the
+  parents of HEAD for `postcommit`; what cannot be read holds nothing. A
+  match git already holds is a warning, a finding and a line on standard
+  error. A `.napl/redact.json` that does not read refuses a commit that
+  holds a prompt, as `redact-config-unreadable`, because its deny list
+  cannot be applied. This gate comes before the next ones so that no fix
+  they ask for copies the secret into the store.
+- `store-unusable`: `commitGate` is `undispositioned` and
+  `event_store::usable::check` fails, so a prompt could be lost unseen.
+- `prompts-undispositioned`: `commitGate` is `undispositioned` and a
+  prompt event of this workspace has no disposition. The body names the
+  event ids and never their text. The turn that is committing does not
+  count against itself: in a session `CLAUDE_CODE_SESSION_ID` or
+  `CODEX_THREAD_ID` names, the latest prompt a person typed and every
+  event of that session after it, or under its turn id, are set aside
+  while no stop or session end has followed it, a stop answered with a
+  reminder not counting as one. They stay open for Stop, and every
+  earlier prompt counts. `event_store::links` says which turn is
+  running, for this gate as for the pre-tool gate of `hook`.
+- `spec-unexplained`: a listed `.napl` file whose staged text differs
+  from every prompt the staged store records for its module and that no
+  open proposal of this machine, private or shared, explains, or a listed
+  file that is gone while the staged store records its module and no
+  staged file declares it. The body names up to twenty under `modules`,
+  each with its fix: `napl_propose` with `fromWorkingTree`, `git add
+  .napl` when the store on disk already records the text, or `napl
+  remove` for a removed file. It compares as `napl spec-sync` does, holds
+  for every module kind, and `commitGate: off` does not switch it off. A
+  module the staged store does not record is never refused; the success
+  body lists it under `findings` as `spec-new`.
+- `store-objects-unstaged`: the list names a napl record outside
+  `.napl/store/objects/`, and an object reachable from the store's head or
+  from a proposal, provenance, policy or adoption record is held only by files that
+  are neither in the list nor tracked by git, or a provenance file is
+  itself neither. The body names up to twenty of those files under
+  `missing`. What git tracks is read from its index file, versions 2 to 4;
+  an index that cannot be read passes this gate.
+
+It prints `{v, outcome: success, checked}` when all six pass, with the
+`secret-in-spec` warnings, the findings below and `spec-new` under
+`findings` when there are any.
+
+### Warnings about the staged code
+
+When the six gates pass, it says what the staged code leaves unexplained.
+These are findings of `level: warn` and never change the exit code. Each is
+also a line on standard error, one line for each file or proposal. Standard
+error gets at most ten lines for each finding name and then one with the
+count of the rest; the JSON holds them all. A reason that would quote text
+the spec rules match is withheld.
+
+- `code-unexplained` `{module, path, lines}`: a staged file under an
+  anchored module's `covers` holds changed lines nothing explains, one
+  finding for each run of lines. The reconcile module judges them from the
+  bytes and the prompt the index holds, the store head the index holds and
+  every open proposal of this machine, so lines a proposal claims are left
+  out and an edit that is not staged is not seen. A covered file is read
+  as the index has it, with the working file in its place only when the two
+  differ in line endings alone. `deleted` is there when lines were removed.
+  Only staged files are reported, a module is read only when one of them is
+  staged, and a generated or never-landed module gives none.
+- `code-outside-covers` `{path}`: a staged file, not deleted, that a `**`
+  cover would accept, that no anchored `covers` holds and no generated
+  module's directory, whose extension is none of md, mdx, txt, rst, json,
+  yaml, yml, toml, lock, csv and svg in any case, and that holds no NUL
+  byte. A workspace with no anchored module reports none.
+- `proposals-unshared` `{id, module, detail}`: an open proposal claims
+  unexplained staged lines and the commit does not hold its record, so the
+  pull request check cannot see it. Proposals whose record is staged or
+  tracked are asked first, so lines one of them holds are not reported. The
+  detail tells the agent that before committing it runs
+  `napl proposal share <id>` and `git add .napl/store`, or only the latter
+  where the proposal is shared already.
+- `code-unchecked` `{reason}`: the comparison could not be made, because
+  the index, a prompt, the store or a proposal cannot be read. A prompt that
+  does not parse also leaves out `code-outside-covers`, since what it covers
+  is unknown, and the rest is still compared. Silence is never an answer.
+
+Outside a git repository the working files and the store on disk stand for
+the index.
+
+Before the gates it records a signal that never refuses anything. A staged
+file under an anchored module's `covers` whose modification time falls
+inside a harness session of this workspace, and that no prompt event lists
+among its `editedPaths` (named by an editing tool or seen changed during a
+turn), is a change the capture missed, so `precommit` records an
+`unattributed-change` capture gap naming the files, once per set of files.
+A hand edit between turns of a session causes it too, so `napl status` shows it and
+nothing counts it against capture. A session lasts from its first event to
+its `session-end`, or ten minutes past its last event.
+
+It then records a second signal that never refuses either and never changes
+the exit code: a harness whose hooks napl set up, or could have, and whose
+prompt hook is gone. The workspace is set up for `claude-code`, `codex`,
+`cursor` or `copilot` when the project configuration of that harness names
+napl's MCP server (its own `mcp_file`, so `.mcp.json` does not speak for
+Copilot) or keeps at least one of napl's hooks, or when one of the newest
+256 segments of the event store holds a hook event of that harness. The
+prompt hook counts as registered when it is in the project or local hook
+files as `doctor` reads them, in `.codex/config.toml` for Codex, in the
+user's configuration (`~/.claude/settings.json`, `~/.codex/hooks.json`,
+`~/.codex/config.toml`, `~/.cursor/hooks.json`, `~/.copilot/hooks/*.json`),
+in the managed files `/etc/claude-code/managed-settings.json`,
+`/Library/Application Support/ClaudeCode/managed-settings.json` and
+`/etc/codex/requirements.toml`, or, for Claude Code, when a napl plugin is
+enabled. A user configuration moved by `CLAUDE_CONFIG_DIR` or `CODEX_HOME`
+is not read. `disableAllHooks` and a hook the harness does not trust leave
+the hook registered, so this check says nothing about them.
+
+Where the workspace is set up and the prompt hook is registered nowhere,
+`precommit` records one `hooks-missing` capture gap naming the harness, the
+hook and the command, and leaves a marker `hooks-missing-<harness>` in the
+workspace's data directory. While the marker stands nothing more is
+recorded. `precommit` removes it when it finds the hook registered. It also
+records again where a prompt of that harness was captured after the marker
+and a hook file of the harness changed after that prompt, which is hooks
+that came back and went again between two commits. Where a configuration
+file of a harness cannot be read, nothing is recorded for it, and
+`precommit` says so on standard error if the workspace is set up for the
+harness or the file is the project's. A workspace never set up for a harness
+records nothing. The check reads a fixed set of configuration files and at
+most 256 segments.
+
+::: test
+name: "a harness whose hooks were removed leaves a gap at the next commit"
+given: { installed: [claude_code, codex], removed: prompt_hook, tool_calls: none }
+expect: { exit: unchanged, gaps: 1, again_after_restore_and_removal: 2 }
+:::
+
+## napl postcommit
+
+`napl postcommit [--workspace <path>]` reads the committed path list on
+standard input and runs the same gates. When one refuses, the commit went
+past it, so it records a `gate-bypassed` capture gap naming the gate and
+prints `{v, outcome: gate-bypassed, gate, detail, checked}`. It gives no
+warning about the code, which the commit already showed. It always
+exits 0 once the list is read, because the commit exists, also when the
+refusal is `store-unusable` and the gap cannot be written.
+
+## Limits
+
+`napl review` does not commit an approved proposal, does not read the
+hosted copy of the policy and does not resolve roles. It can read the
+process environment and the parent chain only on Linux and macOS, so on any
+other system every review refuses with `presence-unverifiable`. No check
+spawns a process. The running turn is
+known only under a harness whose shell names its session, Claude Code and
+Codex; elsewhere a turn's own prompt counts. A split index, or a staged
+object this repository does not hold, refuses the commit where the spec
+or the policy must be read. The records live in the working tree,
+so a process that can write files can write one, which is the documented
+residual of K-09 under `approvers: ["author"]`.
+napl-store transition v1 1440
+{"baseStateKey":"716f6640b1966c52491bba1d7e395a7f9e12472721778898c2d35b145e7e3af3","contractVersion":5,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"7a534f0b177bce981b82b2ffc482d0f4e38f4e58958c7fd15ca4e21bc40c0e10","installPaths":["crates/napl/src/review/darwin.rs","crates/napl/src/review/darwin_sys.rs","crates/napl/src/review/decisions.rs","crates/napl/src/review/hooks_gone.rs","crates/napl/src/review/index.rs","crates/napl/src/review/inflate.rs","crates/napl/src/review/mod.rs","crates/napl/src/review/outside.rs","crates/napl/src/review/policy.rs","crates/napl/src/review/precommit.rs","crates/napl/src/review/presence.rs","crates/napl/src/review/queue.rs","crates/napl/src/review/spec_gate.rs","crates/napl/src/review/spec_sync.rs","crates/napl/src/review/staged.rs","crates/napl/src/review/surfaces.rs","crates/napl/src/review/unattributed.rs"],"module":"review","newState":"53875bdb8732156a91d94c50640f16520eb8e52cfe04369a4ef06310502ca566","readSet":["base-state:716f6640b1966c52491bba1d7e395a7f9e12472721778898c2d35b145e7e3af3","input-key:7a534f0b177bce981b82b2ffc482d0f4e38f4e58958c7fd15ca4e21bc40c0e10","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"6759db37b5cc36f1241f12a747c8e1650c1037c15a051a17d0c09885fefa1a02","surface":"39ebc7054faabbc1dd2c5d8a4bceab1bb7c92b15b2d257abddd1a0d67170de9e","target":"rust","writeSet":["owned:crates/napl","module-state:rust/review"]}
+napl-store tree v1 129
+{"entries":[{"hash":"ecb753a63dd90ee4a0c8a3a8f11a6120319066d234fc5324673e1d17ac5c60b5","kind":"dir","mode":16384,"name":"src"}]}
+napl-store tree v1 132
+{"entries":[{"hash":"e2c060564c4d3881c0f7fde5889e7e50012b9ffcd3437b3d75234356eeeb4a7a","kind":"dir","mode":16384,"name":"crates"}]}
+napl-store receipt v1 2756
+{"baseStateKey":"716f6640b1966c52491bba1d7e395a7f9e12472721778898c2d35b145e7e3af3","baseStoreSnapshot":"3663e06296be68f0364ae5bea65e6d69a54b4180a1681cc65655e4033fbccd0e","baseWorkspaceHash":"d580ff8e13714481fb32b7e59a916e64063c4358fc647955b583bb65dd84d81c","candidateTreeHash":"aeef01e03168df152a35fd2ffd1278389bb52da77293a7c85b04231e9c5a43c2","contractVersion":5,"inputKey":"7a534f0b177bce981b82b2ffc482d0f4e38f4e58958c7fd15ca4e21bc40c0e10","module":"review","outputManifest":[{"hash":"72c9ddad7da97d8fae16c7241b2e5ebba65f6cb600becb9c2a54075c08d87c0d","path":"crates/napl/src/review/darwin.rs"},{"hash":"d6cd4fb51b35f6c721ac99d7288c7b73f311581775d3fc97f8d2ab3e482c31e9","path":"crates/napl/src/review/darwin_sys.rs"},{"hash":"0153dd51cfb70f913ccdb6c3ddd0697376e41523e236b9528ecc7e36fc7246c7","path":"crates/napl/src/review/decisions.rs"},{"hash":"d80db8da531330081b96d3a48f580f90b93e512cc4f4624c9d0b70be0992f869","path":"crates/napl/src/review/hooks_gone.rs"},{"hash":"62b382bd048064dc5336e0fc43f01862feaedba028b5c0f8997c40606efb8083","path":"crates/napl/src/review/index.rs"},{"hash":"d8c2f8a450a3a76643a089ba0aa291fe58c636fc247b0262d184900f0b8f4605","path":"crates/napl/src/review/inflate.rs"},{"hash":"2b31eaa064e3e620b697944d76ef05a39b1a6e7a87244026e7bec00bc3110b91","path":"crates/napl/src/review/mod.rs"},{"hash":"c84baf9883ef8e9dcdab5fa21fbf51caa2f10098dd4443149baef17b587eb0af","path":"crates/napl/src/review/outside.rs"},{"hash":"a419a19f7e9af7a63384ed340dd0ecd56c7ab4d03cce2d9fa617c8b802328a39","path":"crates/napl/src/review/policy.rs"},{"hash":"48e01fac43501625d9535e97e41f264b3d50279e64a69f0e1200fe7d44b0e44c","path":"crates/napl/src/review/precommit.rs"},{"hash":"6f506e951dcf05be83979ccbf3bfef621b08fb8f67662421a25bf73fd76438b3","path":"crates/napl/src/review/presence.rs"},{"hash":"892358797a69b92e7b73e4995796f0c927a6d0c0cc7efca2c6328799ac18177f","path":"crates/napl/src/review/queue.rs"},{"hash":"1fc1df9b649c5de496415fb91d160479d732e4e2266ab87e204ccd12650eec2d","path":"crates/napl/src/review/spec_gate.rs"},{"hash":"e66d566ada59c96f80f0d932fe69c751c3b1669a0ff3489e8dad75d1eec8c444","path":"crates/napl/src/review/spec_sync.rs"},{"hash":"6545b6c226692757ce88d4f2aecf67f85bd0f484bb01b7eb70e37e0115b90bce","path":"crates/napl/src/review/staged.rs"},{"hash":"7283a52ddec13581932d7fe2d33eb9cd41e8d7351f5b798dd7b78cdea5f02b96","path":"crates/napl/src/review/surfaces.rs"},{"hash":"28065a415e91cb65d497a5e8d9a72618044102436e3a31d5d2676196a66f2842","path":"crates/napl/src/review/unattributed.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"f701de463dff19f058a3be93fc0629b35ffa713fafdc48f6f10f101f54eaec18","target":"rust"}
+napl-store blob v1 9449
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+use crate::doctor;
+use crate::event_store::reader::{self, Record};
+use crate::event_store::{layout, links, record, ulid};
+use crate::installers::env::{self, Environment};
+use crate::installers::harness::{command_line, hooks, Harness, HARNESSES};
+use crate::installers::merge_json::{mentions, runs};
+
+const RECENT_SEGMENTS: usize = 256;
+const PROMPT_HOOK: &str = "prompt";
+const CODEX_PROJECT_CONFIG: &str = ".codex/config.toml";
+const MANAGED_CLAUDE: [&str; 2] = [
+    "/etc/claude-code/managed-settings.json",
+    "/Library/Application Support/ClaudeCode/managed-settings.json",
+];
+const MANAGED_CODEX: &str = "/etc/codex/requirements.toml";
+
+type Unreadable = (String, String);
+
+struct Look {
+    registered: bool,
+    set_up: bool,
+    unreadable: Option<Unreadable>,
+    project_unreadable: bool,
+}
+
+fn native(harness: Harness) -> &'static str {
+    hooks(harness)
+        .iter()
+        .find(|hook| hook.event == PROMPT_HOOK)
+        .map_or("", |hook| hook.native)
+}
+
+fn toml_text(path: &Path) -> Result<Option<String>, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(cause) => return Err(cause.to_string()),
+    };
+    text.parse::<toml_edit::DocumentMut>()
+        .map_err(|cause| cause.to_string())?;
+    Ok(Some(text))
+}
+
+fn toml_runs(text: &str, command: &str) -> bool {
+    text.lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .any(|line| runs(line, command))
+}
+
+fn holds_prompt_hook(path: &Path, harness: Harness) -> Result<bool, String> {
+    let command = command_line(harness, PROMPT_HOOK);
+    if path
+        .extension()
+        .is_some_and(|extension| extension == "toml")
+    {
+        return Ok(toml_text(path)?.is_some_and(|text| toml_runs(&text, &command)));
+    }
+    let Some(document) = doctor::json_file(path).transpose()? else {
+        return Ok(false);
+    };
+    Ok(document
+        .get("hooks")
+        .and_then(|held| held.get(native(harness)))
+        .is_some_and(|entry| mentions(entry, &command)))
+}
+
+fn json_files_in(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "json")
+        })
+        .collect()
+}
+
+fn user_files(environment: &Environment, harness: Harness) -> Vec<PathBuf> {
+    let home = environment.home_dir();
+    let below = |names: &[&str]| -> Vec<PathBuf> {
+        home.iter()
+            .flat_map(|home| names.iter().map(|name| home.join(name)))
+            .collect()
+    };
+    match harness {
+        Harness::ClaudeCode => {
+            let mut files = below(&[".claude/settings.json"]);
+            files.extend(MANAGED_CLAUDE.map(PathBuf::from));
+            files
+        }
+        Harness::Codex => {
+            let mut files = below(&[".codex/hooks.json", CODEX_PROJECT_CONFIG]);
+            files.push(PathBuf::from(MANAGED_CODEX));
+            files
+        }
+        Harness::Cursor => below(&[".cursor/hooks.json"]),
+        Harness::Copilot => home
+            .map(|home| json_files_in(&home.join(".copilot/hooks")))
+            .unwrap_or_default(),
+    }
+}
+
+fn names_server(workspace: &Path, harness: Harness) -> Result<bool, String> {
+    let path = workspace.join(harness.mcp_file());
+    if harness == Harness::Codex {
+        let Some(text) = toml_text(&path)? else {
+            return Ok(false);
+        };
+        return Ok(text
+            .parse::<toml_edit::DocumentMut>()
+            .ok()
+            .is_some_and(|document| {
+                document
+                    .get("mcp_servers")
+                    .and_then(|servers| servers.as_table_like())
+                    .is_some_and(|table| table.get("napl").is_some())
+            }));
+    }
+    let document = doctor::json_file(&path).transpose()?;
+    Ok(document.is_some_and(|document| document.pointer("/mcpServers/napl").is_some()))
+}
+
+fn look(workspace: &Path, environment: &Environment, harness: Harness) -> Look {
+    let project = doctor::registered(workspace, environment, harness);
+    let mut registered = !project.missing.contains(&PROMPT_HOOK)
+        || (harness == Harness::ClaudeCode && doctor::plugin_enabled(workspace, environment));
+    let mut set_up = project.any;
+    let mut unreadable: Option<Unreadable> = project.broken.into_iter().next();
+    match names_server(workspace, harness) {
+        Ok(named) => set_up |= named,
+        Err(reason) => {
+            unreadable.get_or_insert((harness.mcp_file().to_string(), reason));
+        }
+    }
+    if harness == Harness::Codex {
+        let inline = toml_text(&workspace.join(CODEX_PROJECT_CONFIG))
+            .ok()
+            .flatten();
+        if let Some(text) = inline {
+            registered |= toml_runs(&text, &command_line(harness, PROMPT_HOOK));
+            set_up |= hooks(harness)
+                .iter()
+                .any(|hook| toml_runs(&text, &command_line(harness, hook.event)));
+        }
+    }
+    let project_unreadable = unreadable.is_some();
+    for path in user_files(environment, harness) {
+        if registered {
+            break;
+        }
+        match holds_prompt_hook(&path, harness) {
+            Ok(held) => registered = held,
+            Err(reason) => {
+                unreadable.get_or_insert((path.display().to_string(), reason));
+            }
+        }
+    }
+    Look {
+        registered,
+        set_up,
+        unreadable,
+        project_unreadable,
+    }
+}
+
+fn modified_millis(path: &Path) -> Option<u64> {
+    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+    let since = modified.duration_since(UNIX_EPOCH).ok()?;
+    u64::try_from(since.as_millis()).ok()
+}
+
+fn configuration_changed(
+    workspace: &Path,
+    environment: &Environment,
+    harness: Harness,
+) -> Option<u64> {
+    let own = workspace.join(harness.hook_file());
+    let own_changed = modified_millis(&own).or_else(|| modified_millis(own.parent()?));
+    let mut others: Vec<PathBuf> = doctor::hook_files(workspace, harness)
+        .iter()
+        .map(|file| workspace.join(file))
+        .collect();
+    if harness == Harness::Codex {
+        others.push(workspace.join(CODEX_PROJECT_CONFIG));
+    }
+    others.extend(user_files(environment, harness));
+    others
+        .iter()
+        .filter_map(|path| modified_millis(path))
+        .chain(own_changed)
+        .max()
+}
+
+fn of_harness(found: &Record, harness: Harness) -> bool {
+    record::kind_of(&found.value) == Some("event")
+        && found.value["event"]["harness"] == harness.name()
+}
+
+fn came_back(
+    since: u64,
+    records: &[Record],
+    workspace: &Path,
+    environment: &Environment,
+    harness: Harness,
+) -> bool {
+    let captured = records
+        .iter()
+        .filter(|found| {
+            of_harness(found, harness) && found.value["event"]["event"] == links::PROMPT_EVENT
+        })
+        .filter_map(|found| ulid::millis_of(&found.id))
+        .max();
+    captured.is_some_and(|captured| {
+        captured > since
+            && configuration_changed(workspace, environment, harness)
+                .is_some_and(|changed| changed > captured)
+    })
+}
+
+fn detail(harness: Harness) -> String {
+    let name = harness.name();
+    format!(
+        "{name}: the prompt hook {} (`{}`) is registered in no project, local or user configuration {name} reads, so its prompts are not captured; run napl init --agent {name}",
+        native(harness),
+        command_line(harness, PROMPT_HOOK)
+    )
+}
+
+pub fn signal(workspace: &Path) -> std::io::Result<()> {
+    let environment = env::read();
+    let data = links::data_dir(workspace)?;
+    let mut recent: Option<Vec<Record>> = None;
+    for harness in HARNESSES {
+        let marker = data.join(links::hooks_marker(harness.name()));
+        let found = look(workspace, &environment, harness);
+        if found.registered {
+            match std::fs::remove_file(&marker) {
+                Err(cause) if cause.kind() != std::io::ErrorKind::NotFound => return Err(cause),
+                _ => continue,
+            }
+        }
+        let records = match &mut recent {
+            Some(records) => records,
+            empty => {
+                let segments = layout::segments_dir(&data);
+                empty.insert(reader::scan_newest(&segments, Some(RECENT_SEGMENTS))?.records)
+            }
+        };
+        let set_up = found.set_up || records.iter().any(|held| of_harness(held, harness));
+        if let Some((file, reason)) = found.unreadable {
+            if set_up || found.project_unreadable {
+                eprintln!(
+                    "napl precommit: cannot tell whether the {} hooks are registered, so no capture gap is recorded: {file} cannot be read: {reason}",
+                    harness.name()
+                );
+            }
+            continue;
+        }
+        if !set_up {
+            continue;
+        }
+        let told = modified_millis(&marker);
+        if told.is_some_and(|since| !came_back(since, records, workspace, &environment, harness)) {
+            continue;
+        }
+        links::record_gap(workspace, links::HOOKS_MISSING_GAP, &detail(harness))?;
+        layout::write_private_atomic(&marker, harness.name().as_bytes())?;
+    }
+    Ok(())
+}
+napl-store blob v1 36872
+# review: the review surface and policy reader
+
+This module owns the directory `src/review/`, the local half of C-05:
+`napl review`, which a person uses to decide open proposals, policy
+changes and the direction of drift verdicts, the two approval surfaces
+that are not a terminal, `napl spec-sync`, which checks a branch against
+the policy of its base commit, `napl precommit`, which refuses a commit
+that would go past a gate, and `napl postcommit`, which records that one
+did. It is not the frozen I-07 or I-10 interface. What an approval
+writes and how a proposal lands belong to the proposals module.
+
+Use the public API of the napl module, of the napl-store crate and of the
+proposals module: the workspace discovery and the `--workspace`
+resolution, the command table types, the canonical JSON writer, the
+contract version, `hash::content_hash`, the amendment engine of `mcp`,
+the event store's clock and links, the proposal records, states and
+landing, the standing verdicts of the `verdicts` module and the comparison
+of the `reconcile` module, which alone decides whether a changed line is
+explained. Do not reimplement their types or logic.
+
+## Files
+
+`staged.rs` reads the git index and object database, `inflate.rs` the
+zlib streams in them, `spec_gate.rs` holds the spec comparison that
+`precommit` and `spec-sync` share, and `outside.rs` the changed files that
+lie outside every module, which `precommit` and the ci module report.
+`hooks_gone.rs` holds the check that `precommit` makes on the harness
+configuration. `adopt.rs` belongs to the adopt module.
+
+## Registration
+
+The registry projection `src/lib.rs` declares `review` and extends the
+registry from its command table, which holds `adopt`, `postcommit`,
+`precommit`, `review` and `spec-sync`.
+
+## The policy file
+
+The policy is `.napl/policy.json`, read exactly as the I-10 contract
+shapes it: UTF-8 JSON, at most 64 KiB, one object whose `v` is the
+integer 1 and whose other fields are optional and default as I-10
+says. An absent field takes its default; the effective policy always
+has every field. An unknown field, a wrong type, a value out of range
+and the old scalar `ci.pendingProposals` are all `policy-invalid`,
+exit 36, and the error names the first offending field in document
+order as a dotted path (`review.approvers[1]`). A `v` that is an
+integer other than 1 is `unsupported-version`, exit 24, and is judged
+before any other field. A missing or non-integer `v` is
+`policy-invalid` on `v`.
+
+The fields and their checks are: `mode` (`review` or `auto`),
+`review.minApprovals` (integer 1 to 10), `review.approvers` (1 to 32
+unique entries, each `author`, `role:reviewer`, `role:owner`,
+`role:contributor` or `principal:<id>` with the id made of letters,
+digits, dot, underscore, at sign and hyphen, at most 128), `review.viaPr`
+(boolean), `autoGuards.maxChangedSentences` (integer 0 to 1000),
+`autoGuards.forbidKinds` (unique subset of `spec`, `anchored`,
+`generated`), `autoGuards.forbidRemove` (boolean), `commitGate`
+(`undispositioned` or `off`), `drift.ci` (`warn` or `block`),
+`ci.pendingProposals.proposed` and `ci.pendingProposals.approvedUnrealized`
+(`warn` or `fail`), `excerpts` (`none` or `rationale`), `rawSync`
+(boolean), `preToolGate` (`off`, the default, or `commit`) and
+`localRetentionDays` (integer 1 to 3650, default 90).
+
+Three values napl would accept and then ignore are `policy-invalid`, each
+with what works instead: `review.viaPr: true` (name who must approve in
+`review.approvers`), `rawSync: true` (raw prompts never sync) and
+`excerpts: "prompt"` (use `rationale` or `none`). Every reader parses the
+policy the same way, so a committed policy that holds one is reported by
+each of them. The two exceptions are the policies a change is judged by,
+the policy in force, the approved text, and the policy of a base commit:
+there a refused value reads as its default and every other field still
+binds, so an approval it asks for is never lost.
+
+A policy read is `{v, source, policyHash, effective, headPolicyChanged}`:
+the source (`working-tree`, `base-commit` or `base-absent`), the SHA-256
+of the input text or null for defaults, the effective policy and a
+boolean or null. A policy failure prints `{v, contractVersion, outcome,
+detail, exitCode, source, field}` and exits with its code.
+
+## The presence checks
+
+`napl review` runs five checks, in this order, before it reads a policy,
+lists a proposal or writes anything, and the first that fails refuses.
+
+- A terminal: standard input must be a terminal and `/dev/tty` must
+  open, so a process with no controlling terminal, a pipe, a file or
+  `yes` on standard input refuses with `no-controlling-terminal`.
+- A readable environment: the process environment must be readable,
+  else `presence-unverifiable`. The check fails closed. Linux reads
+  `/proc/self/environ`. macOS asks `sysctl` for `KERN_PROCARGS2` and
+  looks for markers in every string after the executable path, argument
+  words included, so no reading of the buffer layout can hide one; a
+  buffer that does not parse, or that the kernel filled to its end, is
+  unreadable. On any other system the refusal says that napl checks
+  presence only on Linux and macOS, and it comes before the terminal
+  check.
+- Harness markers: any of `AI_AGENT`, `CLAUDECODE`,
+  `CLAUDE_CODE_ENTRYPOINT`, `CODEX_MANAGED_BY_NPM`, `CODEX_SANDBOX`,
+  `COPILOT_AGENT`, `CURSOR_AGENT`, `CURSOR_TRACE_ID`,
+  `GITHUB_COPILOT_CLI`, `NAPL_HARNESS` or `OPENCODE` set to a non-empty
+  value refuses with `harness-markers`.
+- A harness ancestor: walking the parent chain, a process named
+  `claude`, `codex`, `copilot`, `cursor-agent` or `gemini`, by its
+  command name or by the base name of either of the first two words of
+  its command line, refuses with `harness-ancestor`. Linux walks
+  `/proc`. macOS walks up to `launchd` with the short process record of
+  `proc_pidinfo`, which every user may read, and `KERN_PROCARGS2` for the
+  command line, and a walk that cannot read every ancestor refuses with
+  `presence-unverifiable` unless it found a harness or a marker. The
+  kernel withholds the command line of another user's process, so one
+  such ancestor passes only when it runs as the superuser and
+  `proc_pidpath` names a program that sits between a terminal and a
+  shell: `/usr/bin/login`, `/usr/bin/su`, `/usr/bin/sudo`,
+  `/usr/sbin/sshd`, and under `/usr/libexec` the programs `sshd-auth`,
+  `sshd-keygen-wrapper` and `sshd-session`.
+- An elicitation hook: the project's `.claude/settings.json` or
+  `.claude/settings.local.json` registering a non-empty `Elicitation` or
+  `ElicitationResult` hook under `hooks` refuses with `elicitation-hook`.
+  A file that does not parse but names either event also refuses.
+
+A refusal prints `{v, contractVersion, outcome: review-refused, reason,
+detail, exitCode}` and exits 37. These checks raise the bar and are not
+a boundary: under `approvers: ["author"]` a person-less process that
+strips its markers and its ancestry and allocates a pseudo-terminal is
+indistinguishable from a person, and these checks claim to close nothing
+they cannot close.
+
+## napl review
+
+`napl review [--workspace <path>]` resolves the workspace, runs the
+presence checks, reads the working-tree policy (advisory, I-10 section
+2) and goes through what is open: each proposal that is in `conflict`, or
+is `proposed` and lacks this principal's approval, or, where
+`.napl/remote.json` names a hosted copy, is approved, not landed and lacks
+this principal's approval, sorted by id, then the policy file when its
+content is not the content last approved, then each drift verdict that
+awaits a direction, sorted by sentence.
+
+Before anything it asks, it names each other live checkout of the
+repository that holds waiting drafts, with its path and the count, also
+when nothing waits here. The checkouts are those `event_store::checkouts`
+knows.
+
+### What it writes of a proposal
+
+To standard error go the module, the rationale, the text of each linked
+prompt this machine still holds, the overlaps of a conflict and the
+sentences the proposal removes and adds against the module as it stands. A
+proposal that holds claims alone changes no sentence, so in place of them
+it shows each claimed sentence, the claimed paths and line ranges as they
+stand now and the text of those lines, or that a claimed file is deleted
+or empty. A claimed sentence the module no longer says is marked as claiming nothing, and claimed ranges that were
+rewritten since the draft are counted and said not to be claimed. Control
+characters and characters that reorder text are replaced or dropped first,
+so nothing an agent wrote drives the terminal.
+
+### The page
+
+When two or more proposals are `proposed` and can each be shown in full,
+they come first, as numbered pages of at most ten entries. A proposal is
+too long to be shown in full when its entry on the page passes 4000
+characters, claimed lines that cannot be read included. A page prints each
+prompt clipped to 300 characters and everything else whole.
+
+Two or more of those proposals that hold claims alone and belong to one
+module are one entry, `[n] <count> proposals claim code for <module>: the
+requirement text does not change`; a lone one has the entry of any other
+proposal. The entry quotes each claimed sentence once, under it every
+claimed path, line range and the text of those lines as they stand, a range
+that several of them claim for one sentence only once, a sentence the module
+no longer says marked as above and a deleted or empty file said to be so.
+Then, for each of them, come its id, reason, clipped prompts, the note a
+single view would give and how much of what it claimed will not be claimed.
+The 4000 characters bound this entry too: the proposals that would push it
+past them are in a further entry of the same kind, so no entry is cut, and
+one that would be alone there has the entry of any other proposal. A
+proposal whose claimed lines cannot be read is never in such an entry, and
+nor is one that changes a sentence, one in conflict or one approved already.
+An entry counts as one of the ten; the page heading and every other count
+count proposals.
+
+A page takes one answer:
+
+- `a` or `r` followed by numbers, or `all`, approves or rejects those, and
+  both may stand in one answer (`a 1 3 r 2`). `all` means every number of
+  the page still open. The number of an entry that holds several proposals
+  answers for each of them.
+- A number alone opens that proposal as the single view below, with edit
+  and skip, after which the page asks again about what is left. An entry of
+  several opens them one at a time, so some can be approved and others
+  rejected or skipped, and it stays open while any of them waits.
+- An empty line or `s` leaves the rest waiting, and so does the end of
+  input.
+- Anything else, a number that is not open and two verbs for one number
+  decide nothing and the question is asked again.
+
+Each approved or rejected proposal gets its own decision object, as in the
+single view. A proposal whose text, state, claimed lines or module changed
+since the page was printed is not decided: the review says so and lists it
+under `skipped` with `reason: changed-since-shown`, and the others of the
+same answer are decided. A change the same answer or an earlier one made to
+the module does not count while the proposal would print as it did. The
+proposals of one entry are all compared before the first of them is decided,
+so claiming the same lines does not count as a change to each other. Each
+page is read when it is printed.
+
+A proposal in conflict, one approved already, one too long to be shown in
+full, the policy and every verdict are never part of an answer for
+several. They are asked about one at a time after the pages, as is a lone
+`proposed` proposal.
+
+### Lines nothing explains
+
+After the proposals, and before the question of the last page, the review
+lists the changed lines that the `reconcile` module finds unexplained and
+no open proposal claims, in a file that a prompt answered with anything but
+`amended` changed: the path and lines, and the id, clipped text,
+disposition and reason of the newest such prompt. It asks nothing about
+them. Which of several prompts changed one line is not recorded, so the
+newest is named. When the comparison cannot be made the review says why.
+
+For the policy it writes the new text, or that the
+file was deleted. Control characters and characters that reorder text are
+replaced or dropped first, so nothing an agent wrote drives the terminal.
+
+### The questions
+
+For a proposal that is approved already it asks only `add your approval
+(y) or skip (s)?`, and adding one writes nothing but the decision. For any
+other it asks `approve (y), reject (n), edit (e) or skip (s)?` and reads
+one line from standard input: `y` or `yes` approves, `n` or `no` rejects,
+`e` or `edit` edits, anything else skips, and the end of input skips the
+rest. A policy item and a proposal of claims alone offer no edit. Each
+proposal is read again when its turn comes, because the approval before it
+may have moved the module. A verdict item shows the judge's
+verdict, the judge, the sentence, the evidence and the claimed lines, and
+asks `update the spec (u), update the code (c), accept the divergence (a)
+or skip (s)?`; the person's answer is recorded as a direction decision,
+and napl says neither which side is wrong nor which answer to give. A
+verdict replaced since it was shown is reported and left for the next
+review. When the verdicts cannot be read the review says so and goes on. A proposal in conflict cannot be
+approved and is asked about again. An edit asks for a replacement for each
+sentence the ops carry, an empty line keeping it, sends the changed ops
+through the amendment engine against the same base, and shows the result
+for a decision. A refused edit says why and changes nothing.
+
+It prints one canonical JSON object on standard output and exits 0: the
+outcome `reviewed` or `nothing-to-review`, the count of open items, the
+decisions written (each with the decision's name, the proposal id, its
+subject, outcome and whether the policy is now satisfied), the skipped
+subjects and the policy read. An entry whose approval satisfied the policy
+also carries `realized`, the prompt path that now holds the prose,
+`landed`, the transition of an anchored or spec module, `superseded`, or
+`unrealized` with the reason nothing was written. A landed entry that could
+not make every claim lists them as `unclaimed`, as the proposals module
+describes, those an adopted merge dropped included.
+
+An item is satisfied when at least `review.minApprovals` distinct
+principals hold an `approved` decision on it with a surface other than
+`auto-policy`, each matching an `approvers` entry: `author` matches any
+local principal, `principal:<id>` matches that principal, and a `role:`
+entry matches none because roles resolve only in hosted mode. A proposal
+is also satisfied by an `auto-policy` decision while the policy in force
+says `mode: auto` and its guards still pass. A policy that does not parse
+stops the review with its failure and writes nothing.
+
+## Decisions
+
+A decision is the I-07 object `{v: 1, subject: {kind, id}, outcome,
+principal, surface, at, durationMs?}`. The subject is the name of the
+proposal object, or, for the policy, the SHA-256 of the policy file's
+text or `absent` when the file was deleted, or, for a direction, the
+name of the verdict object. The outcome is `approved`, `rejected` or
+`edited`, or `update-spec`, `update-code` or `accept-divergence` for a
+verdict, and the surface `tty`, `elicitation`, `ide` or `auto-policy`. `at` is the
+wall clock and `durationMs` runs from the moment the item was shown; both
+come from the event store's clock, are recorded and never read back to
+decide anything. An approval is a `decision` object in the store; a
+rejection or an edit stays on this machine.
+
+Every decision a person makes here, through `napl review`, the editor or an
+elicitation, is also written to the private decisions directory of this
+workspace, under the name of its object: an approval, a rejection, an edit,
+a direction and a policy decision. `napl-sync` attests only those. An
+auto-policy approval, an answered question noted by an agent, and a decision
+that arrived by git, `pull` or CI are never written there.
+
+## The policy in force
+
+The record `.napl/store/policy` holds, on its first line, the blob of the
+policy text last approved, or `absent` when the defaults are in force, and
+then the names of the decisions on it and on a change still waiting. A
+change, the deletion of the file included, is judged by the policy it
+replaces: `minApprovals` and `approvers` come from the text on the first
+line, never from the new file. When enough approvals are recorded the new
+text takes the first line. Writing the record and the objects it names holds
+the publication lock the napl module describes. `mode: auto` lands nothing until the file that
+says it is the one in force.
+
+## The surfaces without a terminal
+
+`surfaces::decide(workspace, proposal, approve, surface)` records a
+person's approval or rejection of one proposal made on a surface that is
+not a terminal, `elicitation` or `ide`, with that surface on the
+decision, and lands an approval as `napl review` does. It runs every
+presence check of `napl review` that applies: the environment must be
+readable and no harness marker or harness ancestor may be present, on
+both surfaces, and for `elicitation` the project must register no
+elicitation hook. Only the terminal check does not apply. A refusal is an
+error whose detail starts `review-refused` and names the reason. A policy
+that does not parse, a proposal that waits for no decision from this
+principal and a surface it does not know refuse the same way. A proposal
+in conflict can only be rejected, and one already approved can only take
+another approval.
+
+`surfaces::offer(workspace, id)` builds what a person is shown: the
+module, the rationale, the linked prompts and the sentences removed and
+added, with control and text-reordering characters replaced, and a
+fingerprint of the proposal as shown. A page and an approval
+prompt show each linked prompt as `preview` of the scrub module answers
+it, clipped, and a single view as `preview_whole` answers it, invisible
+format characters removed first; when it answers nothing, its one sentence
+stands in place of the prompt. The reason of an answer without an amendment
+is shown as a preview. For a proposal of claims alone it
+asks whether the lines are what the sentences describe and shows the
+sentences, the claimed lines and their text, never an empty change. A
+decision made against an offer whose proposal, rationale, claimed lines or
+module changed since is refused. A proposal too long to show whole, or
+whose claimed lines cannot be read, is offered to no one through `offer`.
+The editor lens takes the same fingerprint from `surfaces::shown_as`, with
+no such bound, because its client can open a long diff as a document. The
+`note` of its command comes from `surfaces::lens_note`: for a proposal of
+claims alone it holds the sentences, the claimed lines and their text,
+since `added`, `changed` and `removed` are empty.
+
+A harness that launches the server is a harness ancestor and sets its
+markers, so inside Claude Code, Codex or another listed harness these
+surfaces refuse, and approval is `napl review` in the person's own
+terminal. That is the intended outcome, not a gap to loosen.
+
+## napl spec-sync
+
+`napl spec-sync (--base-policy <file|-> | --base-policy-absent)
+[--workspace <path>]` is the local half of the CI check. Exactly one
+input is required; neither or both prints `policy-input-absent` and
+exits 2. The base input is the policy of the base commit, a file or
+standard input, parsed as above with source `base-commit`; with
+`--base-policy-absent` the defaults apply with source `base-absent`. A
+base policy that fails to parse stops with its failure, exit 36 or 24,
+except for the three values napl refuses: a base that holds one is read as
+the policy in force is, that value at its default and every other field
+binding, so a repository that committed one is not locked. Each such value
+is a warning finding `policy-value-refused` with `path`, `field` and
+`detail`, and the same objects are the policy read's `warnings`, absent when
+there are none, which is how `napl ci drift` says it too. The pull request
+that repairs the policy is a policy change like any other and passes once the
+base policy's approval of it is recorded; one that adds such a value fails as
+any unapproved policy change does.
+A relative file is resolved from the current directory.
+
+The head policy, the working tree's `.napl/policy.json`, is never
+evaluated. It is compared byte for byte with the base input to set
+`headPolicyChanged`; a file the base has and the head lacks is a change.
+When it changed and the decisions recorded for the head's content do not
+satisfy the base policy's `minApprovals` and `approvers`, the finding
+`policy-changed-undecided` fails the check. Of the proposals only those
+with a ref file count, since a private draft never reaches CI: one the
+base policy finds approved is `approvedUnrealized`, any other is
+`proposed`, and a state with proposals gives the finding
+`pending-proposals` at the level the base policy sets in
+`ci.pendingProposals`. The output is `{v, outcome, policy, findings,
+notEvaluated}`, with outcome `success` or `findings`. A failing level
+exits 1, and a warning keeps the outcome `success` and exit 0. A shared
+claims-only proposal, as the reconcile module tells it, is counted apart:
+`pending-proposals` with `state: claims-only`, always a warning whatever
+the policy says, because it changes no sentence.
+`notEvaluated` lists `transition-undecided` and `fsck-failed`, which
+this command does not compute.
+
+It also checks the spec files against the store at the same state, the
+working tree's files against its store head, which in CI is the head
+commit. A `.napl` file whose text differs from every prompt the store
+records for its module, line endings, trailing blanks and runs of blank
+lines set aside, and that no shared proposal explains, is the failing
+finding `spec-unexplained`, and so is a recorded module whose file is
+gone. It holds for every module kind. This comparison is the only one: the
+intent diff of the ci module and the answers of the mcp module call it for
+the workspace. An adoption that counts under the base policy, as the adopt
+module says, stands in for the recorded prompt of its module, here and in
+the comparison with the base snapshot. A module the store has no record
+of is `spec-new`. It is a warning, except where the ci module runs the
+check with a base snapshot and the base commit does not already hold that
+file with the same text: there it fails until a shared proposal, other
+than a claims-only one, holds the file's text, so a new hand-written spec
+blocks like a changed one. A landing a person approved records the module,
+so it is not new. A prompt an earlier pull request merged unrecorded
+warns in every later one until it is recorded or a person adopts it, and
+texts compare with line
+endings, trailing blanks and runs of blank lines set aside. The check reads
+the base commit's file from the git objects itself, loose or packed,
+spawning nothing. Without a base to compare, in a local run, with no base
+commit given or where its objects were not fetched, the finding is what it
+is without the comparison, a failure against a base snapshot and a warning
+otherwise, and says that the base commit was not compared. Where the base has
+no store, as in the pull request that adopts napl, it warns. No policy
+field changes either level. An open proposal explains a file when composing the open
+proposals the file holds onto a recorded prompt, in the order a commit
+lands them, gives that file. A state recorded before the store kept
+prompt text is compared by its prompt body hash, and there a proposal
+explains the file when its result is the file.
+
+The ci module runs the same check with a base snapshot, the spec head at
+the merge base, or with none when the base has no store, and then nothing
+is left unevaluated. The store is checked as `napl fsck` checks it, and a
+failure is the finding `fsck-failed`. The spec the branch would land is
+compared with the base snapshot, module by module and sentence by sentence
+over the prose without docs fences, a module committed for several targets
+read as one. A sentence added must be in the result of a proposal that the
+provenance of a transition new on the branch names and that the base policy
+finds approved, and a sentence removed must be one such a proposal removes;
+otherwise the module gets the finding `transition-undecided`, naming the
+new transitions of the module and up to five of the sentences each way. It
+judges what would land, so a sentence written and later removed does not
+fail, and a spec sentence lost by keeping one side of a conflicted HEAD
+does. The finding only warns when the base has no store, or when the module
+is gone and a removal transition on the branch took it, since a removal
+records no decision. An unreadable history is a failing finding, never a
+pass.
+
+The public functions this gives the ci module are the base policy input and
+its evaluation, the transitions new since a base, the provenance of a
+transition, the sentence changes between two snapshots, the files outside
+every module and the check itself.
+
+## napl precommit
+
+`napl precommit [--workspace <path>]` reads the staged path list on
+standard input, one repository-relative path per line, deletions
+included, and judges what the commit would hold, which is the git index,
+the one `GIT_INDEX_FILE` names while git commits, and never an unstaged
+edit. It reads that index and the loose and packed objects it names
+itself, spawning nothing. Outside a git repository the working files
+stand for the index. It runs six gates in order. The first that refuses
+prints its body and exits 1. A policy that does not parse stops it with
+that failure.
+
+The policy of the commit gate is the staged `.napl/policy.json`, which
+for a file nobody staged is the committed one, and the defaults when the
+index holds none or cannot be read. A file on disk that differs from the
+staged one only in its line endings is read in its place.
+
+- `policy-changed-undecided`: the list names `.napl/policy.json` and the
+  staged file, or its absence, is not the policy in force.
+- `secret-in-spec`: a listed `.napl` file holds, in a line this commit adds,
+  what the `scrub` module's spec rules match. The findings name path, line
+  and rule, never the text, and the refusal says how to go on: remove it;
+  for a denied word, take it off `deny` in `.napl/redact.json`; and for a
+  match of the classes `secret` or `private-key` that is not a secret, add
+  the entry that allows it to `allowInSpec` there and `git add` the file. A
+  failing finding of those classes holds the entry as `allow`, `{path, rule,
+  sha256}`, and each entry is also printed once on standard error. The
+  entries are judged from the staged `.napl/redact.json`, so one commit holds
+  both the text and its entry, and an entry that is not staged counts for
+  nothing; the deny list is read from the working tree. A line
+  is added when the committed file of that path holds it fewer times than
+  the staged one, counting also the lines of listed prompts the commit
+  removes, so a renamed prompt adds nothing. The committed files are those
+  of HEAD, of the merged heads while a merge is being committed, and of the
+  parents of HEAD for `postcommit`; what cannot be read holds nothing. A
+  match git already holds is a warning, a finding and a line on standard
+  error. A `.napl/redact.json` that does not read refuses a commit that
+  holds a prompt, as `redact-config-unreadable`, because its deny list
+  cannot be applied. This gate comes before the next ones so that no fix
+  they ask for copies the secret into the store.
+- `store-unusable`: `commitGate` is `undispositioned` and
+  `event_store::usable::check` fails, so a prompt could be lost unseen.
+- `prompts-undispositioned`: `commitGate` is `undispositioned` and a
+  prompt event of this workspace has no disposition. The body names the
+  event ids and never their text. The turn that is committing does not
+  count against itself: in a session `CLAUDE_CODE_SESSION_ID` or
+  `CODEX_THREAD_ID` names, the latest prompt a person typed and every
+  event of that session after it, or under its turn id, are set aside
+  while no stop or session end has followed it, a stop answered with a
+  reminder not counting as one. They stay open for Stop, and every
+  earlier prompt counts. `event_store::links` says which turn is
+  running, for this gate as for the pre-tool gate of `hook`.
+- `spec-unexplained`: a listed `.napl` file whose staged text differs
+  from every prompt the staged store records for its module and that no
+  open proposal of this machine, private or shared, explains, or a listed
+  file that is gone while the staged store records its module and no
+  staged file declares it. The body names up to twenty under `modules`,
+  each with its fix: `napl_propose` with `fromWorkingTree`, `git add
+  .napl` when the store on disk already records the text, or `napl
+  remove` for a removed file. It compares as `napl spec-sync` does, holds
+  for every module kind, and `commitGate: off` does not switch it off. A
+  module the staged store does not record is never refused; the success
+  body lists it under `findings` as `spec-new`.
+- `store-objects-unstaged`: the list names a napl record outside
+  `.napl/store/objects/`, and an object reachable from the store's head or
+  from a proposal, provenance, policy or adoption record is held only by files that
+  are neither in the list nor tracked by git, or a provenance file is
+  itself neither. The body names up to twenty of those files under
+  `missing`. What git tracks is read from its index file, versions 2 to 4;
+  an index that cannot be read passes this gate.
+
+It prints `{v, outcome: success, checked}` when all six pass, with the
+`secret-in-spec` warnings, the findings below and `spec-new` under
+`findings` when there are any.
+
+### Warnings about the staged code
+
+When the six gates pass, it says what the staged code leaves unexplained.
+These are findings of `level: warn` and never change the exit code. Each is
+also a line on standard error, one line for each file or proposal. Standard
+error gets at most ten lines for each finding name and then one with the
+count of the rest; the JSON holds them all. A reason that would quote text
+the spec rules match is withheld.
+
+- `code-unexplained` `{module, path, lines}`: a staged file under an
+  anchored module's `covers` holds changed lines nothing explains, one
+  finding for each run of lines. The reconcile module judges them from the
+  bytes and the prompt the index holds, the store head the index holds and
+  every open proposal of this machine, so lines a proposal claims are left
+  out and an edit that is not staged is not seen. A covered file is read
+  as the index has it, with the working file in its place only when the two
+  differ in line endings alone. `deleted` is there when lines were removed.
+  Only staged files are reported, a module is read only when one of them is
+  staged, and a generated or never-landed module gives none.
+- `code-outside-covers` `{path}`: a staged file, not deleted, that a `**`
+  cover would accept, that no anchored `covers` holds and no generated
+  module's directory, whose extension is none of md, mdx, txt, rst, json,
+  yaml, yml, toml, lock, csv and svg in any case, and that holds no NUL
+  byte. A workspace with no anchored module reports none.
+- `proposals-unshared` `{id, module, detail}`: an open proposal claims
+  unexplained staged lines and the commit does not hold its record, so the
+  pull request check cannot see it. Proposals whose record is staged or
+  tracked are asked first, so lines one of them holds are not reported. The
+  detail tells the agent that before committing it runs
+  `napl proposal share <id>` and `git add .napl/store`, or only the latter
+  where the proposal is shared already.
+- `code-unchecked` `{reason}`: the comparison could not be made, because
+  the index, a prompt, the store or a proposal cannot be read. A prompt that
+  does not parse also leaves out `code-outside-covers`, since what it covers
+  is unknown, and the rest is still compared. Silence is never an answer.
+
+Outside a git repository the working files and the store on disk stand for
+the index.
+
+Before the gates it records a signal that never refuses anything. A staged
+file under an anchored module's `covers` whose modification time falls
+inside a harness session of this workspace, and that no prompt event lists
+among its `editedPaths` (named by an editing tool or seen changed during a
+turn), is a change the capture missed, so `precommit` records an
+`unattributed-change` capture gap naming the files, once per set of files.
+A hand edit between turns of a session causes it too, so `napl status` shows it and
+nothing counts it against capture. A session lasts from its first event to
+its `session-end`, or ten minutes past its last event.
+
+It then records a second signal that never refuses either and never changes
+the exit code: a harness whose hooks napl set up, or could have, and whose
+prompt hook is gone. The workspace is set up for `claude-code`, `codex`,
+`cursor` or `copilot` when the project configuration of that harness names
+napl's MCP server (its own `mcp_file`, so `.mcp.json` does not speak for
+Copilot) or keeps at least one of napl's hooks, or when one of the newest
+256 segments of the event store holds a hook event of that harness. The
+prompt hook counts as registered when it is in the project or local hook
+files as `doctor` reads them, in `.codex/config.toml` for Codex, in the
+user's configuration (`~/.claude/settings.json`, `~/.codex/hooks.json`,
+`~/.codex/config.toml`, `~/.cursor/hooks.json`, `~/.copilot/hooks/*.json`),
+in the managed files `/etc/claude-code/managed-settings.json`,
+`/Library/Application Support/ClaudeCode/managed-settings.json` and
+`/etc/codex/requirements.toml`, or, for Claude Code, when a napl plugin is
+enabled. A user configuration moved by `CLAUDE_CONFIG_DIR` or `CODEX_HOME`
+is not read. `disableAllHooks` and a hook the harness does not trust leave
+the hook registered, so this check says nothing about them.
+
+Where the workspace is set up and the prompt hook is registered nowhere,
+`precommit` records one `hooks-missing` capture gap naming the harness, the
+hook and the command, and leaves a marker `hooks-missing-<harness>` in the
+workspace's data directory. While the marker stands nothing more is
+recorded. `precommit` removes it when it finds the hook registered. It also
+records again where a prompt of that harness was captured after the marker
+and a hook file of the harness changed after that prompt, which is hooks
+that came back and went again between two commits. Where a configuration
+file of a harness cannot be read, nothing is recorded for it, and
+`precommit` says so on standard error if the workspace is set up for the
+harness or the file is the project's. A workspace never set up for a harness
+records nothing. The check reads a fixed set of configuration files and at
+most 256 segments.
+
+::: test
+name: "a harness whose hooks were removed leaves a gap at the next commit"
+given: { installed: [claude_code, codex], removed: prompt_hook, tool_calls: none }
+expect: { exit: unchanged, gaps: 1, again_after_restore_and_removal: 2 }
+:::
+
+## napl postcommit
+
+`napl postcommit [--workspace <path>]` reads the committed path list on
+standard input and runs the same gates. When one refuses, the commit went
+past it, so it records a `gate-bypassed` capture gap naming the gate and
+prints `{v, outcome: gate-bypassed, gate, detail, checked}`. It gives no
+warning about the code, which the commit already showed. It always
+exits 0 once the list is read, because the commit exists, also when the
+refusal is `store-unusable` and the gap cannot be written.
+
+## Limits
+
+`napl review` does not commit an approved proposal, does not read the
+hosted copy of the policy and does not resolve roles. It can read the
+process environment and the parent chain only on Linux and macOS, so on any
+other system every review refuses with `presence-unverifiable`. No check
+spawns a process. The running turn is
+known only under a harness whose shell names its session, Claude Code and
+Codex; elsewhere a turn's own prompt counts. A split index, or a staged
+object this repository does not hold, refuses the commit where the spec
+or the policy must be read. The records live in the working tree,
+so a process that can write files can write one, which is the documented
+residual of K-09 under `approvers: ["author"]`.
+napl-store tree v1 130
+{"entries":[{"hash":"ac387c8744c1b821991c25f03f5177f43c8cfcbaed9f1d0368e74363b2debe38","kind":"dir","mode":16384,"name":"napl"}]}
+napl-store tree v1 132
+{"entries":[{"hash":"518becb6914f682b7062027947b245a609ef717157b8e119ccd690c4b67056d3","kind":"dir","mode":16384,"name":"review"}]}

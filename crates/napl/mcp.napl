@@ -630,7 +630,13 @@ anchors or slugs of the enclosing headings and its own slug joined by
 `.`. When that path still equals another heading's explicit anchor, as
 it does for a top-level heading, the anchor is `section-<n>` instead, so
 an explicit anchor is never shared with a slug at any level; the
-headings below it join that `section-<n>` in their paths.
+headings below it join that `section-<n>` in their paths. A path of more
+than one heading that would be longer than 1,000 bytes, ten times what a
+hand-written anchor may have, is `section-<n>` too.
+Reading an outline takes time and memory in proportion to the prompt,
+whatever its headings and fences are, so the parents, the ends, the shared
+titles and the section of each sentence are each found without going through
+the other headings.
 `section_anchors` in `src/amend/outline.rs` answers the anchors of a text's
 heading sections alone, without `_preamble`, for the rebase to compare.
 

@@ -1,0 +1,114 @@
+napl-store pack v1 7
+napl-store receipt v1 705
+{"baseStateKey":"0f0049f3c1a9011928b2d2726757e17d7124d09f507e7f6956845b664596bba3","baseStoreSnapshot":"df214a81d062d7c4c6878fa5eab9c318281eab2296232ede2de5205b0fb6b37d","baseWorkspaceHash":"d580ff8e13714481fb32b7e59a916e64063c4358fc647955b583bb65dd84d81c","candidateTreeHash":"10c4de1828e40e9fdb01a6eeb345394944760f41b05a3d67ea55b73102f36799","contractVersion":5,"inputKey":"33180fdf250ed04712b39ec848b4cd7bf1a59c46661653501ee9c56e9fab9484","module":"doctor","outputManifest":[{"hash":"03efcc3b8ee9d409854bc3ea1e84f08bd68bfedfc06cf3cd4c4248a0579e5b4c","path":"crates/napl/src/doctor.rs"}],"receiptVersion":1,"sliceHash":"7e59df497e28781d3e20005b77da4ac1d83cdb74296f709a2a3a38c234d78e88","target":"rust"}
+napl-store module-state v1 675
+{"attribution":{"promptHash":"d8e056a24868807f184e0d9ceaf71e1d6ae1eb450298b35ab48c6e56e205b951","record":"d25e4bf4ec57fffcb962ef68702e8dba34fde33126fd992ada2e779fbc3b1cfd","stale":false},"contractVersion":5,"inputKey":"33180fdf250ed04712b39ec848b4cd7bf1a59c46661653501ee9c56e9fab9484","module":"doctor","outputTree":"10c4de1828e40e9fdb01a6eeb345394944760f41b05a3d67ea55b73102f36799","prompt":"ef2619cdad39b2b7f164fa6e4202d4efce60ffe220d42781bb28103e04167ea5","promptPath":"crates/napl/doctor.napl","sliceHash":"7e59df497e28781d3e20005b77da4ac1d83cdb74296f709a2a3a38c234d78e88","surfaceHash":"7490547f9303527c438dc168be85dce84e8662de084b1d2e1d26210a86f65f55","target":"rust"}
+napl-store transition v1 846
+{"baseStateKey":"0f0049f3c1a9011928b2d2726757e17d7124d09f507e7f6956845b664596bba3","contractVersion":5,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"33180fdf250ed04712b39ec848b4cd7bf1a59c46661653501ee9c56e9fab9484","installPaths":["crates/napl/src/doctor.rs"],"module":"doctor","newState":"4b01c1aebd0abb0460234dfa19e5c27481a0a328d5ff486fb29df18a785bfd00","readSet":["base-state:0f0049f3c1a9011928b2d2726757e17d7124d09f507e7f6956845b664596bba3","input-key:33180fdf250ed04712b39ec848b4cd7bf1a59c46661653501ee9c56e9fab9484","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"0e004db7d26f667799f7bd45af53f3a0e49f09b76464f95dccaf8c9ab9151026","surface":"7490547f9303527c438dc168be85dce84e8662de084b1d2e1d26210a86f65f55","target":"rust","writeSet":["owned:crates/napl","module-state:rust/doctor"]}
+napl-store event v1 158
+{"content":"746d6bc4384ce0c8108ed4f0bc1bf6d95308ce1fc3d5707bd2f976ff02bd2ecf","parents":["38da334955bb756b93a72f1952c14c6d37f69b82f7c339efc916b422f0254388"]}
+napl-store receipt v1 834
+{"baseStateKey":"0f0049f3c1a9011928b2d2726757e17d7124d09f507e7f6956845b664596bba3","baseStoreSnapshot":"df214a81d062d7c4c6878fa5eab9c318281eab2296232ede2de5205b0fb6b37d","baseWorkspaceHash":"d580ff8e13714481fb32b7e59a916e64063c4358fc647955b583bb65dd84d81c","candidateTreeHash":"10c4de1828e40e9fdb01a6eeb345394944760f41b05a3d67ea55b73102f36799","contractVersion":5,"inputKey":"33180fdf250ed04712b39ec848b4cd7bf1a59c46661653501ee9c56e9fab9484","module":"doctor","outputManifest":[{"hash":"03efcc3b8ee9d409854bc3ea1e84f08bd68bfedfc06cf3cd4c4248a0579e5b4c","path":"crates/napl/src/doctor.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"7e59df497e28781d3e20005b77da4ac1d83cdb74296f709a2a3a38c234d78e88","target":"rust"}
+napl-store snapshot v1 3975
+{"contractVersion":5,"event":"9bbbfed6536536bcc94cf255a1685293aa90ea07f05a33aafdff6fe6ab628212","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["df214a81d062d7c4c6878fa5eab9c318281eab2296232ede2de5205b0fb6b37d"],"states":[{"module":"adopt","state":"01c1ee020e21081b617af44268ed47674aef35edd2c02f5124f1d22f1b7286bd","target":"rust"},{"module":"agent","state":"b828fdf5c059679a2122ba752aca46952521717ada15cd234265b47958d8ff6f","target":"rust"},{"module":"ci","state":"f449312063cb6d1716a8bc3fde85f1b0db5e22fe80c229dbb7b36b0186715bca","target":"rust"},{"module":"commands","state":"7f311391b6e478030dfa9636474716fd9aa09e42a5dabbe7ae68322010164cfe","target":"rust"},{"module":"digest","state":"0af49fe5f30c70243ff0ad3d29da50088247830a8d6c5a871e1ce17e89314c25","target":"rust"},{"module":"doctor","state":"4b01c1aebd0abb0460234dfa19e5c27481a0a328d5ff486fb29df18a785bfd00","target":"rust"},{"module":"drift","state":"e6b3ea15531b01353a37b394deee6c14a56d1de12459fdc6004096d7602f3c2c","target":"rust"},{"module":"hook","state":"efc6ef1d4e928cc5cdbc8015a54d5b5704cf06022d017f3d5fcff0e9203c24b8","target":"rust"},{"module":"installers","state":"e6f91090c352bd33abfea0b4376dfae199831ef6d00d0a94716ee2a01433ba5b","target":"rust"},{"module":"interop","state":"be227b0a77562fe1e3daab01fe11522a63816d07cca9265d33541f899ed20c4b","target":"rust"},{"module":"kinds","state":"e10f26a0fbc4e9361ae70788e2ba4d40cc985e346b253b446ab7eac67fed3943","target":"rust"},{"module":"mcp","state":"6f7b2905f832cb0b87ae0d36ad430261180b306093a2f887e7b22da9cc488450","target":"rust"},{"module":"merge","state":"60c3551477cd400f8f998a39515884c089fa4ea99fe07272080fda459489623a","target":"rust"},{"module":"migrate","state":"18820271433345da7e31bb0fbfeb6ea165c6c7afceb6f21ffadb14236201e146","target":"rust"},{"module":"napl","state":"15600f5384a21ac7fa69cc50f5cf6c5359cb0b8eab2259608ce74789b04950db","target":"rust"},{"module":"napl_redact","state":"d6a585fcd5146528df65f842f6c05d740b63d8f0c79e5efd23291e2e93b3b7a3","target":"rust"},{"module":"napl_store","state":"d784b4e89066859d6506ebc83ca08c35b014931d17eea905561327ea32fbc678","target":"rust"},{"module":"napl_sync","state":"009db1e0ce4de1c066490c56ebadbb3747362ecab9d9e52c262913526ef473ec","target":"rust"},{"module":"napl_sync_api","state":"ad5057daa83cd022166d16cf897c92ad113ab7afa6cd70281ae33acb1b4fa73e","target":"rust"},{"module":"proposals","state":"a03dbbd85ce15bbd4eaf44f9e840d7f2c55d34cae62910fde38faac0a1fea883","target":"rust"},{"module":"query","state":"b20e22fa5fd0935ed6b0790bffa40466cea5db9d4132281bd8575c687c5be69e","target":"rust"},{"module":"reanchor","state":"ea880b6c4574d0392a76f42f824b0c5380a3c283fb6e50dea826c6a963ca505c","target":"rust"},{"module":"reconcile","state":"47cc2903d3a00eaedaafeb1263c58e14bceef50cee31cde8b6dd90fdeb430f00","target":"rust"},{"module":"review","state":"53875bdb8732156a91d94c50640f16520eb8e52cfe04369a4ef06310502ca566","target":"rust"},{"module":"scrub","state":"33623cd3e1c6aa5fb39a7d7ff9b02c8d1984294ea1701651000ebf61d7484484","target":"rust"},{"module":"serve","state":"74a1113ee1641108b9ee92ea2403587cec76b4adf5b1c7248e946670f9241389","target":"rust"},{"module":"stats","state":"a30c8f2c8d8914e51783bcb23202134daead2df725078f651cc865e1812c060a","target":"rust"},{"module":"store_kinds","state":"4db8155098c60def7ddafaee711ec1b0f6c988c80bf178686a4c65e01ba2984d","target":"rust"},{"module":"store_linemap","state":"9bac8792b0eb6b98660cbf0c97c52ce4183b3c638d2b7319d584ab8337044984","target":"rust"},{"module":"store_merge","state":"b37dc5dd0c5d8a3b854887b5c74b1ab9c1d7413f95dfa3ba57fbdf088e1f55c4","target":"rust"},{"module":"store_pack","state":"4c4edf03a71ffec91d4bdf79c790c401715f9da1d9aa607c63aa16eadf51385f","target":"rust"},{"module":"usage_proxy","state":"343c98d8b0d303a1296178b6513562326462c9d366576371b31e8ccda3fec5f1","target":"rust"},{"module":"verdicts","state":"12f2f7afcf79e70166e5328bb5588f6b207666c7b08f45e6faeb2ced007cc586","target":"rust"}]}
+napl-store blob v1 2414
+module: "doctor"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 3
+      - 7
+    file: "crates/napl/src/doctor.rs"
+    lines:
+      - 62
+      - 81
+    note: "the module owns doctor.rs and extends the registry from its command table"
+  - promptLines:
+      - 9
+      - 14
+    file: "crates/napl/src/doctor.rs"
+    lines:
+      - 143
+      - 217
+    note: "napl doctor prints a report of named checks and its problems set the exit code"
+  - promptLines:
+      - 18
+      - 24
+    file: "crates/napl/src/doctor.rs"
+    lines:
+      - 219
+      - 311
+    note: "the workspace, install and pin checks"
+  - promptLines:
+      - 25
+      - 36
+    file: "crates/napl/src/doctor.rs"
+    lines:
+      - 313
+      - 638
+    note: "the hooks, mcp, instructions and plugin checks for each harness"
+  - promptLines:
+      - 37
+      - 44
+    file: "crates/napl/src/doctor.rs"
+    lines:
+      - 640
+      - 724
+    note: "the git hooks check looks at the hooks git would really run"
+  - promptLines:
+      - 45
+      - 53
+    file: "crates/napl/src/doctor.rs"
+    lines:
+      - 726
+      - 805
+    note: "a note when the repository has a forge remote and no workflow runs spec-sync"
+  - promptLines:
+      - 54
+      - 66
+    file: "crates/napl/src/doctor.rs"
+    lines:
+      - 807
+      - 983
+    note: "the store, event store and principal checks"
+  - promptLines:
+      - 68
+      - 101
+    file: "crates/napl/src/doctor.rs"
+    lines:
+      - 993
+      - 1076
+    note: "the bug report bundle is one redacted file, written with owner-only permissions"
+  - promptLines:
+      - 55
+      - 55
+    file: "crates/napl/src/doctor.rs"
+    lines:
+      - 831
+      - 835
+    note: "the events check finds the data directory on the data base of the platform"
+  - promptLines:
+      - 55
+      - 55
+    file: "crates/napl/src/doctor.rs"
+    lines:
+      - 897
+      - 910
+    note: "without a data directory the events check names the variables that would give one"
+  - promptLines:
+      - 34
+      - 36
+    file: "crates/napl/src/doctor.rs"
+    lines:
+      - 477
+      - 501
+    note: "a napl plugin is enabled where the first of the local, project and user settings that names one says so"
+  - promptLines:
+      - 25
+      - 27
+    file: "crates/napl/src/doctor.rs"
+    lines:
+      - 323
+      - 343
+    note: "the project and local hook files of each harness that the registration of its events is read from"

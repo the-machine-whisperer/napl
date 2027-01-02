@@ -140,8 +140,8 @@ These are rig assumptions, not facts about C-17. I-09 names the endpoints but no
   `module-state`, `event` and a genesis `snapshot`) that every client uploads once so that a snapshot's `root` and a proposal's
   `base` name objects the server holds. A `snapshot` body is `napl-store`'s own `{parents, seq, root}` (0..2 `parents`, I-11;
   `seq` is one more than the largest parent `seq`), and its one `root` entry is keyed by the rig's transaction label. A `proposal`
-  body is the I-06 `Proposal` fields plus the rig's `parents` (the amendment chain of `proposals/pr-1`, which I-06 does not
-  have) and a `rationale` that holds the transaction label. A `decision` body is the I-07 `Decision` fields, its `note` holding the label.
+  body is the I-06 `Proposal` fields and nothing else, which the server would refuse: its `rationale` holds the transaction
+  label and, one line each, the amendment chain of `proposals/pr-1`, which I-06 does not have. A `decision` body is the I-07 `Decision` fields, its `note` holding the label.
   `proposal` and `decision` are not kinds of `napl-store`'s `ObjectKind` yet, so the bridge frames them in the same grammar
   (`napl-store <kind> v1 <len>`) and `napl fsck` cannot check them until the kinds land (s35, G7-7).
 - A proposal is uploaded only after the approved `decision` object that names it (I-09 5.3, `subject.id` is the proposal hash), and

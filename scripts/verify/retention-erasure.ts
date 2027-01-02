@@ -44,7 +44,7 @@ const NOT_COVERED = [
   'events of a checkout that exists and never has another session',
 ]
 const THRESHOLDS = {
-  a: 'records older than the retention gone after session-start, younger ones byte for byte, a waiting or deferred prompt kept 90 days and then reported without its text; the same after a worktree or a repository was removed, with no preview of a due prompt left in the main checkout',
+  a: 'records older than the retention gone after session-start, younger ones byte for byte, a waiting or deferred prompt kept 90 days and then reported without its text; the same after a worktree or a repository was removed, with no preview of a due prompt left in the main checkout; a prompt of a removed folder outside git or without .napl, and of a directory without a readable record that was quiet for 90 days, gone at its day and not before',
   b: '0 canaries under the data root after the documented deletion, the other workspace and the committed .napl unchanged',
   c: '0 columns holding the name, audit rows equal but for one tombstone, every credential 401, the second person and the mirrored objects unchanged',
   d: 'the pages say what erasure cannot reach and what backups hold',

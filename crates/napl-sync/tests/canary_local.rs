@@ -97,9 +97,31 @@ fn found_in(rig: &Rig, token: &str) -> PathBuf {
     found.unwrap_or_else(|| rig.root.path().join("nowhere"))
 }
 
+struct Found {
+    failures: Vec<String>,
+    undecided: Vec<String>,
+    metrics: Value,
+    sync: PathBuf,
+}
+
 #[test]
 #[ignore = "run through scripts/verify/canary.sh"]
 fn canary_local() {
+    let mut failures = Vec::new();
+    let mut undecided = Vec::new();
+    let mut metrics = serde_json::Map::new();
+    let mut sync = PathBuf::new();
+    for (form, batch) in [("put", false), ("batch", true)] {
+        let found = run_in_form(batch);
+        failures.extend(found.failures.iter().map(|one| format!("{form}: {one}")));
+        undecided.extend(found.undecided.iter().map(|one| format!("{form}: {one}")));
+        metrics.insert(form.to_string(), found.metrics);
+        sync = found.sync;
+    }
+    report("V-22", &sync, &failures, &undecided, Value::Object(metrics));
+}
+
+fn run_in_form(batch: bool) -> Found {
     let rig = Rig::new(&BTreeMap::from([
         (PRICING_CODE, anchored_code()),
         (QUOTE_CODE, built_code()),
@@ -272,7 +294,7 @@ fn canary_local() {
     let approved = vec![first.clone(), second.clone()];
     let mut ids = approved.clone();
     let mut sentences = vec![landed.clone(), waiting.clone()];
-    let mut pushes = Pushes::new(&rig);
+    let mut pushes = Pushes::new(&rig, batch);
     pushes.push(&rig, "onto an empty server", "pushed", &ids, &sentences);
     let first_head = pushes.hosted_branch();
     let kinds: BTreeSet<String> = pushes
@@ -481,12 +503,13 @@ fn canary_local() {
             (source, json!({"planted": planted, "found": found}))
         })
         .collect();
-    report(
-        "V-22",
-        &rig.sync,
-        &failures,
-        &undecided,
-        json!({
+    if !pushes.sent_as(batch) {
+        undecided.push("vacuous-run: the uploads did not go the way of this run".to_string());
+    }
+    Found {
+        failures,
+        undecided,
+        metrics: json!({
             "sources": sources,
             "reached": reached,
             "approvedFlow": approved_flow,
@@ -510,7 +533,8 @@ fn canary_local() {
                 "traffic to any address other than the configured server is not observed"
             ],
         }),
-    );
+        sync: rig.sync.clone(),
+    }
 }
 
 fn more_code(rig: &Rig, plants: &mut Plants, when: &str) {

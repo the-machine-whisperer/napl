@@ -180,6 +180,7 @@ fn run_setup(cwd: &Path, request: &Setup) -> Result<CliResult> {
         hooks_manual = report["manual"] == true;
         payload["gitHooks"] = report;
     }
+    name_repository(&mut payload, cwd, &root);
     let unchanged = outcome.changed.is_empty() && !hooks_changed && !created;
     let complete = outcome.skipped.is_empty() && !hooks_manual;
     let (word, exit_code) = match (complete, unchanged, request.remove) {
@@ -210,13 +211,15 @@ fn run_setup(cwd: &Path, request: &Setup) -> Result<CliResult> {
 fn bootstrap(cwd: &Path) -> Result<CliResult> {
     let dir = cwd.to_path_buf();
     if let Some(existing) = find_workspace_root(&dir) {
+        let mut payload = json!({
+            "changed": Vec::<String>::new(),
+            "contractVersion": crate::version::CONTRACT_VERSION,
+            "outcome": "already_initialized",
+            "workspaceRoot": display_path(&existing),
+        });
+        name_repository(&mut payload, cwd, &existing);
         return Ok(CliResult {
-            stdout: canonical_bytes(&json!({
-                "changed": Vec::<String>::new(),
-                "contractVersion": crate::version::CONTRACT_VERSION,
-                "outcome": "already_initialized",
-                "workspaceRoot": display_path(&existing),
-            })),
+            stdout: canonical_bytes(&payload),
             exit_code: 0,
         });
     }
@@ -239,6 +242,21 @@ fn bootstrap(cwd: &Path) -> Result<CliResult> {
         stdout: canonical_bytes(&payload),
         exit_code: 0,
     })
+}
+
+/// Where `cwd` is in a git repository that lies inside the workspace `root`,
+/// the payload names both, so nobody takes the outer workspace for their own.
+fn name_repository(payload: &mut Value, cwd: &Path, root: &Path) {
+    let Some(repository) = crate::git::enclosing_repository(cwd)
+        .filter(|repository| repository != root && repository.starts_with(root))
+    else {
+        return;
+    };
+    let (workspace, repository) = (display_path(root), display_path(&repository));
+    payload["detail"] = json!(format!(
+        "napl used the workspace at {workspace}, not one for the repository at {repository}, which gets a workspace of its own once it holds an empty .napl directory (mkdir .napl at its top)"
+    ));
+    payload["repositoryRoot"] = json!(repository);
 }
 
 /// The store's git manners, scaffolded under the same never-clobber law the

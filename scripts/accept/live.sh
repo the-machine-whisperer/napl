@@ -4,6 +4,8 @@ set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=lib.sh
 . "$here/lib.sh"
+accept_withhold
+accept_onsignals V-20-live
 root="$(accept_root)"
 max=""
 scenario=""
@@ -59,5 +61,6 @@ NAPL_ACCEPT_CLAUDE="$claude"
 NAPL_ACCEPT_REV="$(git -C "$root" rev-parse HEAD 2>/dev/null || true)"
 export NAPL_ACCEPT_NAPL NAPL_ACCEPT_OUT NAPL_ACCEPT_MAX_USD NAPL_ACCEPT_SCENARIO NAPL_ACCEPT_MODEL NAPL_ACCEPT_CLAUDE NAPL_ACCEPT_REV
 
-accept_drive "$root" live "$out/driver.log"
+accept_driver V-20-live "$root" "$out/artifacts.log"
+accept_drive_claude "$root" "$driver" "$out/driver.log"
 accept_report V-20-live "$report" "$out/driver.log"

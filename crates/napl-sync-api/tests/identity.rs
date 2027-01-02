@@ -11,11 +11,13 @@ use std::collections::HashMap;
 use std::io::{Read as _, Write as _};
 use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Barrier, Mutex};
 use std::time::{Duration, Instant};
 
 const LEAD: &str = "lead@example.org";
 const WRONG: &str = "BBBB-BBBB";
+const RACERS: usize = 20;
+const ROUNDS: usize = 20;
 
 struct Page {
     status: u16,
@@ -488,6 +490,114 @@ fn a_link_being_accepted_does_not_outlast_the_operators_word() {
     });
     assert_eq!(accepted, 200);
     service.poll(&device).refused(400, "expired-token");
+}
+
+/// Each round has twenty terminals accept one invitation at once, each with a
+/// code of its own. The first to get to its membership is held open there, and
+/// the database writes down how many others it then had waiting.
+#[test]
+fn twenty_redemptions_of_one_invitation_at_once_sign_in_exactly_one() {
+    let service = Service::start();
+    service.provision("org-1", "p-a", ALICE);
+    let alice = service.token(ALICE);
+    execute(
+        &service,
+        "create table overlap (waiting bigint not null); \
+         create function held_open() returns trigger language plpgsql security definer as $$ begin \
+         perform pg_sleep(0.1); insert into overlap select count(*) from pg_stat_activity \
+         where datname = current_database() and wait_event_type = 'Lock'; return new; end $$; \
+         create trigger held_open before insert on audit for each row when (new.action = 'member.join') \
+         execute function held_open();",
+    );
+    let count = |sql: &str| -> i64 { service.admin_rows(sql)[0].get(0) };
+    let mut sent_early = Vec::new();
+    let mut waiting = Vec::new();
+    for round in 0..ROUNDS {
+        let name = format!("new{round}@example.org");
+        let url = owners_link(&service, &alice, "p-a", &name, "contributor");
+        execute(&service, "delete from device_codes");
+        let codes: Vec<(String, String)> = (0..RACERS).map(|_| service.device_code()).collect();
+        let joins = count("select count(*) from audit where action = 'member.join'");
+        let start = Barrier::new(RACERS);
+        let answers: Vec<(Instant, Instant, Page)> = std::thread::scope(|scope| {
+            let racers: Vec<_> = codes
+                .iter()
+                .map(|(_, user)| {
+                    let (service, url, start) = (&service, &url, &start);
+                    scope.spawn(move || {
+                        start.wait();
+                        let sent = Instant::now();
+                        let page = accept(service, url, user, None);
+                        (sent, Instant::now(), page)
+                    })
+                })
+                .collect();
+            racers
+                .into_iter()
+                .map(|racer| racer.join().expect("accepts"))
+                .collect()
+        });
+        let used = accept(&service, &url, "", None).expect(400);
+        let statuses: Vec<u16> = answers.iter().map(|(_, _, page)| page.status).collect();
+        let winners = statuses.iter().filter(|status| **status == 200).count();
+        assert_eq!(winners, 1, "round {round}: {statuses:?}");
+        for (_, _, page) in answers.iter().filter(|(_, _, page)| page.status != 200) {
+            assert_eq!(
+                (page.status, &page.text),
+                (used.status, &used.text),
+                "round {round}: {statuses:?}"
+            );
+        }
+        let polls: Vec<Reply> = codes
+            .iter()
+            .map(|(device, _)| service.poll(device))
+            .collect();
+        let mut signed_in = 0;
+        for ((_, _, page), reply) in answers.iter().zip(&polls) {
+            if page.status == 200 {
+                reply.expect(200);
+                signed_in += 1;
+            } else {
+                reply.refused(400, "authorization-pending");
+            }
+        }
+        assert_eq!(signed_in, 1, "round {round}");
+        for (rows, what) in [
+            (format!("select count(*) from members where principal = '{name}'"), "memberships"),
+            (format!("select count(*) from sessions where principal = '{name}'"), "sessions"),
+            (format!("select count(*) from refresh_tokens where principal = '{name}'"), "refresh tokens"),
+            (
+                format!("select count(*) from chains c join standings s on s.id = c.standing where s.principal = '{name}'"),
+                "chains",
+            ),
+        ] {
+            assert_eq!(count(&rows), 1, "round {round}: {what}");
+        }
+        assert_eq!(
+            count("select count(*) from audit where action = 'member.join'") - joins,
+            1,
+            "round {round}"
+        );
+        let first = answers.iter().map(|(_, answered, _)| *answered).min();
+        sent_early.push(
+            answers
+                .iter()
+                .filter(|(sent, _, _)| Some(*sent) < first)
+                .count(),
+        );
+        waiting.push(count("select coalesce(max(waiting), 0) from overlap"));
+        execute(&service, "delete from overlap");
+    }
+    println!(
+        "invitation, {ROUNDS} rounds of {RACERS}: sent before the first answer min {:?}; \
+         waiting in the database while one was open, per round {waiting:?}",
+        sent_early.iter().min()
+    );
+    assert!(
+        sent_early.iter().all(|sent| *sent == RACERS),
+        "{sent_early:?}"
+    );
+    assert!(waiting.iter().all(|held| *held > 0), "{waiting:?}");
 }
 
 /// Stops the lanes of a test also when what they run beside panics.
@@ -1459,7 +1569,7 @@ fn wide(label: &str, edges: usize) -> Obj {
     let parents: Vec<String> = (1..edges).map(|i| format!("{i:064x}")).collect();
     frame(
         ObjectKind::Event,
-        &json!({"content": "0".repeat(64), "parents": parents, "label": label}),
+        &json!({"content": sha256_hex(label.as_bytes()), "parents": parents}),
     )
 }
 

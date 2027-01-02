@@ -1,14 +1,28 @@
 use crate::wire::{
-    decision_invalid, envelope_invalid, is_hash, kind_not_syncable, resource_limit, too_many_edges,
-    SyncError, MAX_EDGES, MAX_OBJECT_BYTES,
+    body_not_syncable, decision_invalid, envelope_invalid, is_hash, kind_not_syncable,
+    member_not_syncable, resource_limit, too_many_edges, SyncError, CAS_MEMBERS, MAX_EDGES,
+    MAX_OBJECT_BYTES,
 };
-use napl_store::store_hash::{verify_object, ObjectKind};
+use napl::objects::{
+    event_json, module_state_json, snapshot_json, transition_json, AttributionState, Footprint,
+    Lineage, ModuleState as CompiledState, Transition,
+};
+use napl::target::{builtin_target, target_def_json};
+use napl_store::store_blocks::{AtomRecord, BlockIndex, SubSpanRecord};
+use napl_store::store_hash::{canonical_json, verify_object, ObjectKind};
+use napl_store::store_kinds::validate_payload;
 use napl_store::store_objects::{
-    validate_event, validate_module_state, EventPayload, ModuleState, Snapshot, StateRef,
+    validate_event, validate_module_state, AttemptUsage, AuditFields, DerivationFields, Event,
+    EventPayload, GenFields, LegacyFields, ModuleState, MoveFields, Provenance, ReconcileFields,
+    RevertFields, RewordFields, RootEntry, Snapshot, StateRef, StoreObjectError, TargetArtifacts,
+    TokenUsage,
 };
-use napl_store::store_tree::{validate_tree, EntryKind};
-use serde_json::Value;
+use napl_store::store_tree::{validate_tree, EntryKind, StoreTreeError, Tree, TreeEntry};
+use serde::de::{DeserializeOwned, IgnoredAny};
+use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 pub const ROLE_PARENT: &str = "parent";
 pub const ROLE_ROOT: &str = "root";
@@ -23,13 +37,6 @@ pub const ROLE_LANDING: &str = "landing";
 pub const ROLE_PROPOSAL: &str = "proposal";
 pub const ROLE_DECISION: &str = "decision";
 
-const REFUSED_TOKENS: [&str; 5] = [
-    "line-map",
-    "claim-lines",
-    "verdict-detail",
-    "surface",
-    "receipt",
-];
 const SYNCABLE_TOKENS: [&str; 13] = [
     "snapshot",
     "tree",
@@ -45,6 +52,7 @@ const SYNCABLE_TOKENS: [&str; 13] = [
     "verdict",
     "migration",
 ];
+const FREE_TEXT_KINDS: [&str; 3] = ["proposal", "decision", "provenance"];
 const DECISION_SUBJECTS: [&str; 5] = ["proposal", "verdict", "conflict", "question", "policy"];
 const DECISION_OUTCOMES: [&str; 8] = [
     "approved",
@@ -63,16 +71,6 @@ const DECISION_SURFACES: [&str; 6] = [
     "pr-review",
     "auto-policy",
     "web",
-];
-const DECISION_MEMBERS: [&str; 8] = [
-    "v",
-    "subject",
-    "outcome",
-    "principal",
-    "surface",
-    "at",
-    "durationMs",
-    "note",
 ];
 const MAX_SNAPSHOT_PARENTS: usize = 2;
 
@@ -116,11 +114,10 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
-pub fn kind_token(bytes: &[u8]) -> Option<&str> {
+fn header_kind(bytes: &[u8]) -> Option<&str> {
     let newline = bytes.iter().position(|byte| *byte == b'\n')?;
-    let header = std::str::from_utf8(&bytes[..newline]).ok()?;
-    let fields: Vec<&str> = header.split(' ').collect();
-    (fields.len() == 4).then(|| fields[1])
+    let words = bytes[..newline].strip_prefix(b"napl-store ")?;
+    std::str::from_utf8(words.split(|byte| *byte == b' ').next()?).ok()
 }
 
 pub fn payload_of(bytes: &[u8]) -> &[u8] {
@@ -129,6 +126,534 @@ pub fn payload_of(bytes: &[u8]) -> &[u8] {
         .position(|byte| *byte == b'\n')
         .map_or(0, |at| at + 1);
     &bytes[start..]
+}
+
+fn unsyncable_token(bytes: &[u8]) -> Option<&str> {
+    header_kind(bytes).filter(|token| !SYNCABLE_TOKENS.contains(token))
+}
+
+fn is_json_object(payload: &[u8]) -> bool {
+    payload.trim_ascii_start().starts_with(b"{")
+        && serde_json::from_slice::<IgnoredAny>(payload).is_ok()
+}
+
+/// The kind of an envelope that has to hold a JSON object with no free text in
+/// it and holds something else.
+fn bodiless_token(bytes: &[u8]) -> Option<&str> {
+    header_kind(bytes).filter(|token| {
+        *token != "blob" && !FREE_TEXT_KINDS.contains(token) && !is_json_object(payload_of(bytes))
+    })
+}
+
+pub fn reads_as_prompt(envelope: &[u8]) -> bool {
+    let payload = payload_of(envelope);
+    payload.is_empty()
+        || std::str::from_utf8(payload)
+            .is_ok_and(|text| napl::source::parse_source("prompt.napl", text).is_ok())
+}
+
+type Asked = fn(Map<String, Value>) -> bool;
+
+pub(crate) enum Shape {
+    Leaf,
+    Members(BTreeMap<String, Shape>),
+    Named(Box<Shape>),
+    Tagged(&'static str, BTreeMap<&'static str, Shape>),
+    Asked(Asked, BTreeMap<&'static str, Shape>),
+}
+
+static LEAF: Shape = Shape::Leaf;
+
+pub(crate) fn knows_every_member(value: &Value, shape: &Shape) -> bool {
+    let map = match value {
+        Value::Array(items) => return items.iter().all(|item| knows_every_member(item, shape)),
+        Value::Object(map) => map,
+        _ => return true,
+    };
+    let within = |members: &BTreeMap<String, Shape>| {
+        map.iter().all(|(key, item)| {
+            members
+                .get(key)
+                .is_some_and(|shape| knows_every_member(item, shape))
+        })
+    };
+    match shape {
+        Shape::Leaf => map.is_empty(),
+        Shape::Members(members) => within(members),
+        Shape::Named(shape) => map.values().all(|item| knows_every_member(item, shape)),
+        Shape::Tagged(tag, variants) => {
+            let named = map.get(*tag).and_then(Value::as_str);
+            match named.and_then(|named| variants.get(named)) {
+                Some(Shape::Members(members)) => within(members),
+                _ => map.keys().all(|key| key == tag),
+            }
+        }
+        Shape::Asked(asked, nested) => {
+            let empty = map.keys().map(|key| (key.clone(), Value::Null)).collect();
+            asked(empty)
+                && map.iter().all(|(key, item)| {
+                    knows_every_member(item, nested.get(key.as_str()).unwrap_or(&LEAF))
+                })
+        }
+    }
+}
+
+pub(crate) fn members<const N: usize>(named: [(&str, Shape); N]) -> Shape {
+    Shape::Members(
+        named
+            .into_iter()
+            .map(|(name, shape)| (name.to_string(), shape))
+            .collect(),
+    )
+}
+
+fn leaves<const N: usize>(names: [&str; N]) -> Shape {
+    members(names.map(|name| (name, Shape::Leaf)))
+}
+
+fn shape_of(value: &Value) -> Shape {
+    match value {
+        Value::Object(map) => Shape::Members(
+            map.iter()
+                .map(|(key, item)| (key.clone(), shape_of(item)))
+                .collect(),
+        ),
+        Value::Array(items) => items.iter().map(shape_of).fold(Shape::Leaf, joined),
+        _ => Shape::Leaf,
+    }
+}
+
+fn joined(one: Shape, other: Shape) -> Shape {
+    match (one, other) {
+        (Shape::Members(mut one), Shape::Members(other)) => {
+            for (key, shape) in other {
+                let held = one.remove(&key).unwrap_or(Shape::Leaf);
+                one.insert(key, joined(held, shape));
+            }
+            Shape::Members(one)
+        }
+        (Shape::Leaf, shape) | (shape, _) => shape,
+    }
+}
+
+fn with_members(mut shape: Shape, more: Shape) -> Shape {
+    if let (Shape::Members(held), Shape::Members(added)) = (&mut shape, more) {
+        held.extend(added);
+    }
+    shape
+}
+
+struct Written {
+    snapshot: Shape,
+    state: Shape,
+    event: Shape,
+    transition: Shape,
+    target: Shape,
+}
+
+static WRITTEN: LazyLock<Written> = LazyLock::new(|| {
+    let text = || "x".to_string();
+    let texts = || vec![text()];
+    let state = CompiledState {
+        module: text(),
+        target: text(),
+        input_key: Some(text()),
+        slice_hash: Some(text()),
+        surface_hash: text(),
+        output_tree: text(),
+        attribution: Some(AttributionState {
+            record: text(),
+            prompt_hash: text(),
+            stale: false,
+        }),
+        prompt: Some(text()),
+        prompt_path: Some(text()),
+    };
+    let transition = Transition {
+        module: text(),
+        target: text(),
+        input_key: text(),
+        base_state_key: text(),
+        new_state: text(),
+        receipt: text(),
+        surface: text(),
+        footprint: Footprint {
+            read_set: texts(),
+            write_set: texts(),
+            derived_projections: texts(),
+            install_paths: texts(),
+        },
+        kind: Some(text()),
+        prompt: Some(text()),
+    };
+    let lineage = Lineage {
+        parents: texts(),
+        migrations: texts(),
+    };
+    let states = BTreeMap::from([((text(), text()), text())]);
+    let target = ["rust", "typescript"]
+        .iter()
+        .filter_map(|name| builtin_target(name).ok())
+        .map(|target| shape_of(&target_def_json(&target)))
+        .fold(Shape::Leaf, joined);
+    let landed = members([
+        ("claims", leaves(["sentence", "path", "lines"])),
+        (
+            "coverage",
+            Shape::Named(Box::new(members([
+                ("fileHash", Shape::Leaf),
+                ("lineMap", Shape::Leaf),
+                ("unexplained", leaves(["lines", "deleted"])),
+            ]))),
+        ),
+        ("satisfies", Shape::Named(Box::new(Shape::Leaf))),
+    ]);
+    Written {
+        snapshot: shape_of(&snapshot_json(&text(), &states, &lineage)),
+        state: with_members(shape_of(&module_state_json(&state)), landed),
+        event: shape_of(&event_json(&text(), &texts())),
+        transition: shape_of(&transition_json(&transition)),
+        target,
+    }
+});
+
+fn record_knows(kind: ObjectKind, record: Value) -> bool {
+    !matches!(
+        validate_payload(kind, &canonical_json(&record)),
+        Err(why) if why.starts_with("unknown member ")
+    )
+}
+
+const NAMED: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+
+fn proposal_knows(held: Map<String, Value>) -> bool {
+    record_knows(ObjectKind::Proposal, Value::Object(held))
+}
+
+fn decision_knows(held: Map<String, Value>) -> bool {
+    record_knows(ObjectKind::Decision, Value::Object(held))
+}
+
+fn subject_knows(held: Map<String, Value>) -> bool {
+    record_knows(ObjectKind::Decision, json!({"v": 1, "subject": held}))
+}
+
+fn provenance_knows(held: Map<String, Value>) -> bool {
+    record_knows(ObjectKind::Provenance, Value::Object(held))
+}
+
+fn principal_knows(held: Map<String, Value>) -> bool {
+    record_knows(
+        ObjectKind::Provenance,
+        json!({"v": 1, "transition": NAMED, "principal": held}),
+    )
+}
+
+fn agent_knows(held: Map<String, Value>) -> bool {
+    record_knows(
+        ObjectKind::Provenance,
+        json!({"v": 1, "transition": NAMED, "principal": {"local": "a"}, "agent": held}),
+    )
+}
+
+fn verdict_knows(held: Map<String, Value>) -> bool {
+    record_knows(ObjectKind::Verdict, Value::Object(held))
+}
+
+fn judge_knows(held: Map<String, Value>) -> bool {
+    record_knows(
+        ObjectKind::Verdict,
+        json!({"v": 1, "sentence": "m#a/b", "verdict": "unclear", "judge": held}),
+    )
+}
+
+fn migration_knows(held: Map<String, Value>) -> bool {
+    record_knows(ObjectKind::Migration, Value::Object(held))
+}
+
+fn equivalence_knows(held: Map<String, Value>) -> bool {
+    record_knows(
+        ObjectKind::Migration,
+        json!({"from": 4, "to": 5, "base": NAMED, "equivalences": [held]}),
+    )
+}
+
+fn claim_shape() -> Shape {
+    members([
+        ("direction", Shape::Leaf),
+        ("lines", Shape::Leaf),
+        ("path", Shape::Leaf),
+        ("sentence", leaves(["promptLines"])),
+    ])
+}
+
+fn reference_shape() -> Shape {
+    leaves([
+        "id", "hmac", "harness", "session", "turn", "parent", "excerpt",
+    ])
+}
+
+fn op_shape() -> Shape {
+    Shape::Tagged(
+        "op",
+        BTreeMap::from([
+            ("add-sentence", leaves(["op", "section", "after", "text"])),
+            ("modify-sentence", leaves(["op", "sentence", "text"])),
+            ("remove-sentence", leaves(["op", "sentence"])),
+            (
+                "add-section",
+                leaves(["op", "after", "title", "anchor", "level", "sentences"]),
+            ),
+            ("rename-section", leaves(["op", "section", "title"])),
+            ("remove-section", leaves(["op", "section"])),
+        ]),
+    )
+}
+
+struct Records {
+    proposal: Shape,
+    decision: Shape,
+    provenance: Shape,
+    verdict: Shape,
+    migration: Shape,
+}
+
+static RECORDS: LazyLock<Records> = LazyLock::new(|| {
+    let asked = |knows: Asked| Shape::Asked(knows, BTreeMap::new());
+    let by_path = || Shape::Named(Box::new(Shape::Leaf));
+    Records {
+        proposal: Shape::Asked(
+            proposal_knows,
+            BTreeMap::from([
+                ("ops", op_shape()),
+                ("attribution", claim_shape()),
+                ("promptRefs", reference_shape()),
+                ("claimFiles", by_path()),
+                ("claimLines", by_path()),
+            ]),
+        ),
+        decision: Shape::Asked(
+            decision_knows,
+            BTreeMap::from([
+                ("subject", asked(subject_knows)),
+                ("principal", leaves(["local", "hosted"])),
+            ]),
+        ),
+        provenance: Shape::Asked(
+            provenance_knows,
+            BTreeMap::from([
+                ("principal", asked(principal_knows)),
+                ("agent", asked(agent_knows)),
+                ("promptRefs", reference_shape()),
+            ]),
+        ),
+        verdict: Shape::Asked(
+            verdict_knows,
+            BTreeMap::from([("judge", asked(judge_knows))]),
+        ),
+        migration: Shape::Asked(
+            migration_knows,
+            BTreeMap::from([("equivalences", asked(equivalence_knows))]),
+        ),
+    }
+});
+
+/// Whether the type has a member of every name held, asked one name at a time so
+/// that a wrong value of one does not hide another.
+fn typed<T: DeserializeOwned>(held: Map<String, Value>) -> bool {
+    held.into_iter().all(|(name, _)| {
+        let one = Value::Object(Map::from_iter([(name, Value::Null)]));
+        !matches!(
+            serde_json::from_value::<T>(one),
+            Err(why) if why.to_string().starts_with("unknown field ")
+        )
+    })
+}
+
+fn listed<const N: usize>(asked: Asked, nested: [(&'static str, Shape); N]) -> Shape {
+    Shape::Asked(asked, BTreeMap::from(nested))
+}
+
+fn provenance_shape() -> Shape {
+    listed(
+        typed::<Provenance>,
+        [("tokens", listed(typed::<TokenUsage>, []))],
+    )
+}
+
+fn payload_shape() -> Shape {
+    let usage = listed(
+        typed::<AttemptUsage>,
+        [("tokens", listed(typed::<TokenUsage>, []))],
+    );
+    let of = |fields: Shape| members([("kind", Shape::Leaf), ("fields", fields)]);
+    Shape::Tagged(
+        "kind",
+        BTreeMap::from([
+            (
+                "gen",
+                of(listed(
+                    typed::<GenFields>,
+                    [("provenance", provenance_shape()), ("usage", usage)],
+                )),
+            ),
+            ("reword", of(listed(typed::<RewordFields>, []))),
+            ("reconcile", of(listed(typed::<ReconcileFields>, []))),
+            ("move", of(listed(typed::<MoveFields>, []))),
+            (
+                "derivation",
+                of(listed(
+                    typed::<DerivationFields>,
+                    [("provenance", provenance_shape())],
+                )),
+            ),
+            ("audit", of(listed(typed::<AuditFields>, []))),
+            ("revert", of(listed(typed::<RevertFields>, []))),
+            ("legacy", of(listed(typed::<LegacyFields>, []))),
+        ]),
+    )
+}
+
+struct Strict {
+    snapshot: Shape,
+    state: Shape,
+    event: Shape,
+    tree: Shape,
+    blocks: Shape,
+}
+
+static STRICT: LazyLock<Strict> = LazyLock::new(|| {
+    let named = |asked: Asked| Shape::Named(Box::new(listed(asked, [])));
+    Strict {
+        snapshot: listed(typed::<Snapshot>, [("root", named(typed::<RootEntry>))]),
+        state: listed(
+            typed::<ModuleState>,
+            [("targets", named(typed::<TargetArtifacts>))],
+        ),
+        event: listed(typed::<Event>, [("payload", payload_shape())]),
+        tree: listed(typed::<Tree>, [("entries", listed(typed::<TreeEntry>, []))]),
+        blocks: listed(
+            typed::<BlockIndex>,
+            [
+                ("atoms", listed(typed::<AtomRecord>, [])),
+                ("subSpans", listed(typed::<SubSpanRecord>, [])),
+            ],
+        ),
+    }
+});
+
+fn shape_for(kind: ObjectKind, value: &Value) -> Option<&'static Shape> {
+    let written = |held: &str, shape: &'static Shape, strict: &'static Shape| {
+        Some(value.get(held).map_or(strict, |_| shape))
+    };
+    match kind {
+        ObjectKind::Snapshot => written("states", &WRITTEN.snapshot, &STRICT.snapshot),
+        ObjectKind::ModuleState => written("outputTree", &WRITTEN.state, &STRICT.state),
+        ObjectKind::Event => written("content", &WRITTEN.event, &STRICT.event),
+        ObjectKind::Tree => Some(&STRICT.tree),
+        ObjectKind::BlockIndex => Some(&STRICT.blocks),
+        ObjectKind::Transition => Some(&WRITTEN.transition),
+        ObjectKind::TargetDef => Some(&WRITTEN.target),
+        ObjectKind::Proposal => Some(&RECORDS.proposal),
+        ObjectKind::Decision => Some(&RECORDS.decision),
+        ObjectKind::Provenance => Some(&RECORDS.provenance),
+        ObjectKind::Verdict => Some(&RECORDS.verdict),
+        ObjectKind::Migration => Some(&RECORDS.migration),
+        _ => None,
+    }
+}
+
+static SWAP: LazyLock<Shape> = LazyLock::new(|| {
+    let records = members([("records", Shape::Named(Box::new(Shape::Leaf)))]);
+    with_members(
+        members(CAS_MEMBERS.map(|name| (name, Shape::Leaf))),
+        records,
+    )
+});
+
+pub(crate) fn swap_members_known(body: &[u8]) -> bool {
+    let Ok(value) = serde_json::from_slice::<Value>(body) else {
+        return true;
+    };
+    let files = value.get("records").and_then(Value::as_object);
+    knows_every_member(&value, &SWAP)
+        && files.is_none_or(|files| files.keys().all(|path| crate::records::safe_path(path)))
+}
+
+fn rule_knows(document: Value) -> bool {
+    !matches!(
+        crate::policy::parse(&document),
+        Err(invalid) if invalid.detail.starts_with("unknown field ")
+    )
+}
+
+fn policy_knows(held: Map<String, Value>) -> bool {
+    rule_knows(Value::Object(held))
+}
+
+fn review_knows(held: Map<String, Value>) -> bool {
+    rule_knows(json!({"v": 1, "review": held}))
+}
+
+fn guards_know(held: Map<String, Value>) -> bool {
+    rule_knows(json!({"v": 1, "autoGuards": held}))
+}
+
+fn drift_knows(held: Map<String, Value>) -> bool {
+    rule_knows(json!({"v": 1, "drift": held}))
+}
+
+fn ci_knows(held: Map<String, Value>) -> bool {
+    rule_knows(json!({"v": 1, "ci": held}))
+}
+
+fn pending_knows(held: Map<String, Value>) -> bool {
+    rule_knows(json!({"v": 1, "ci": {"pendingProposals": held}}))
+}
+
+static POLICY_SET: LazyLock<Shape> = LazyLock::new(|| {
+    let asked = |knows: Asked| Shape::Asked(knows, BTreeMap::new());
+    let ci = Shape::Asked(
+        ci_knows,
+        BTreeMap::from([("pendingProposals", asked(pending_knows))]),
+    );
+    let document = Shape::Asked(
+        policy_knows,
+        BTreeMap::from([
+            ("review", asked(review_knows)),
+            ("autoGuards", asked(guards_know)),
+            ("drift", asked(drift_knows)),
+            ("ci", ci),
+        ]),
+    );
+    members([
+        ("v", Shape::Leaf),
+        ("policy", document),
+        ("protectedRefs", Shape::Leaf),
+        ("retentionDays", Shape::Leaf),
+    ])
+});
+
+pub(crate) fn policy_members_known(body: &[u8]) -> bool {
+    let Ok(value) = serde_json::from_slice::<Value>(body) else {
+        return true;
+    };
+    knows_every_member(&value, &POLICY_SET)
+        && value.pointer("/policy/rawSync") != Some(&Value::Bool(true))
+}
+
+fn unreadable_body(token: &str, why: &str, detail: impl std::fmt::Display) -> SyncError {
+    let never_sent = [
+        "unknown field `",
+        "unknown payload key `",
+        "unknown payload kind `",
+        "invalid type: map,",
+    ];
+    if never_sent.iter().any(|start| why.starts_with(start)) {
+        member_not_syncable(token)
+    } else {
+        envelope_invalid(format!("not a {token} body: {detail}"))
+    }
 }
 
 fn edge(dst: &str, role: &'static str, promisable: bool) -> Edge {
@@ -315,7 +840,7 @@ fn snapshot_edges(value: Value) -> Result<Vec<Edge>, SyncError> {
         return compiled_snapshot_edges(&value);
     }
     let snapshot: Snapshot = serde_json::from_value(value)
-        .map_err(|error| envelope_invalid(format!("not a snapshot body: {error}")))?;
+        .map_err(|error| unreadable_body("snapshot", &error.to_string(), &error))?;
     if snapshot.parents.len() > MAX_SNAPSHOT_PARENTS {
         return Err(envelope_invalid("a snapshot has 0 to 2 parents"));
     }
@@ -353,6 +878,13 @@ fn module_state_edges(state: &ModuleState) -> Vec<Edge> {
     edges
 }
 
+fn why_of(error: &StoreObjectError) -> &str {
+    match error {
+        StoreObjectError::Malformed(why) => why,
+        _ => "",
+    }
+}
+
 fn payload_hashes(payload: &EventPayload) -> Vec<&String> {
     match payload {
         EventPayload::Gen(fields) => vec![&fields.task_bundle],
@@ -369,7 +901,7 @@ fn event_edges(value: Value) -> Result<Vec<Edge>, SyncError> {
         return compiled_event_edges(&value);
     }
     let event = validate_event(value)
-        .map_err(|error| envelope_invalid(format!("not an event body: {error:?}")))?;
+        .map_err(|error| unreadable_body("event", why_of(&error), format!("{error:?}")))?;
     let mut edges: Vec<Edge> = event
         .parents
         .iter()
@@ -390,8 +922,13 @@ fn event_edges(value: Value) -> Result<Vec<Edge>, SyncError> {
 }
 
 fn tree_edges(value: Value) -> Result<Vec<Edge>, SyncError> {
-    let tree = validate_tree(value)
-        .map_err(|error| envelope_invalid(format!("not a tree body: {error:?}")))?;
+    let tree = validate_tree(value).map_err(|error| {
+        let why = match &error {
+            StoreTreeError::Malformed(why) => why.as_str(),
+            _ => "",
+        };
+        unreadable_body("tree", why, format!("{error:?}"))
+    })?;
     Ok(tree
         .entries
         .iter()
@@ -455,16 +992,8 @@ fn text_of<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 fn decision_row(value: &Value) -> Result<DecisionRow, SyncError> {
-    let object = value
-        .as_object()
-        .ok_or_else(|| decision_invalid("a decision body is an object"))?;
-    if let Some(unknown) = object
-        .keys()
-        .find(|key| !DECISION_MEMBERS.contains(&key.as_str()))
-    {
-        return Err(decision_invalid(format!(
-            "unknown decision member `{unknown}`"
-        )));
+    if !value.is_object() {
+        return Err(decision_invalid("a decision body is an object"));
     }
     if value.get("v") != Some(&Value::from(1)) {
         return Err(decision_invalid("a decision carries v: 1"));
@@ -500,24 +1029,27 @@ pub fn inspect(name: &str, bytes: &[u8]) -> Result<Inspected, SyncError> {
     if bytes.len() > MAX_OBJECT_BYTES {
         return Err(resource_limit(bytes.len()));
     }
+    if let Some(token) = unsyncable_token(bytes) {
+        return Err(kind_not_syncable(token));
+    }
     if sha256_hex(bytes) != name {
         return Err(envelope_invalid("the bytes do not hash to the name"));
     }
-    if let Some(token) = kind_token(bytes).filter(|token| REFUSED_TOKENS.contains(token)) {
-        return Err(kind_not_syncable(token));
+    if let Some(token) = bodiless_token(bytes) {
+        return Err(body_not_syncable(token));
     }
     let verified =
         verify_object(name, bytes).map_err(|error| envelope_invalid(error.to_string()))?;
     let token = verified.kind.as_wire();
-    if !SYNCABLE_TOKENS.contains(&token) {
-        return Err(kind_not_syncable(token));
-    }
     let value: Value = if verified.kind == ObjectKind::Blob {
         Value::Null
     } else {
         serde_json::from_slice(&verified.payload)
             .map_err(|error| envelope_invalid(error.to_string()))?
     };
+    if shape_for(verified.kind, &value).is_some_and(|shape| !knows_every_member(&value, shape)) {
+        return Err(member_not_syncable(token));
+    }
     let mut decision = None;
     let mut refs = Vec::new();
     let edges = match verified.kind {
@@ -526,12 +1058,18 @@ pub fn inspect(name: &str, bytes: &[u8]) -> Result<Inspected, SyncError> {
             compiled_state_edges(&value)?
         }
         ObjectKind::ModuleState => {
-            let state = validate_module_state(value)
-                .map_err(|error| envelope_invalid(format!("not a module-state body: {error:?}")))?;
+            let state = validate_module_state(value).map_err(|error| {
+                unreadable_body("module-state", why_of(&error), format!("{error:?}"))
+            })?;
             module_state_edges(&state)
         }
         ObjectKind::Event => event_edges(value)?,
         ObjectKind::Tree => tree_edges(value)?,
+        ObjectKind::BlockIndex => {
+            serde_json::from_value::<BlockIndex>(value)
+                .map_err(|error| unreadable_body("block-index", &error.to_string(), &error))?;
+            Vec::new()
+        }
         ObjectKind::Proposal => {
             refs = prompt_refs(&value);
             proposal_edges(&value)?
@@ -627,23 +1165,41 @@ mod tests {
 
     #[test]
     fn the_refused_kinds_are_kind_not_syncable_before_any_parsing() {
-        for token in REFUSED_TOKENS {
+        for token in [
+            "line-map",
+            "claim-lines",
+            "verdict-detail",
+            "surface",
+            "receipt",
+            "transcript",
+        ] {
             let bytes = format!("napl-store {token} v1 3\nabc").into_bytes();
             let refused = inspect(&sha256_hex(&bytes), &bytes).expect_err(token);
             assert_eq!(
                 (refused.status, refused.outcome),
                 (422, "kind-not-syncable")
             );
-            assert_eq!(refused.extra["kind"], token);
+            let named = if token == "transcript" {
+                "unknown"
+            } else {
+                token
+            };
+            assert_eq!(refused.extra["kind"], named);
         }
     }
 
     #[test]
-    fn a_proposal_with_unknown_members_is_accepted_when_it_names_its_base() {
-        let body = json!({"v": 1, "base": h('4'), "module": "rig", "ops": [], "parents": [h('5')], "extra": true});
+    fn a_proposal_names_its_base_and_holds_no_unknown_member() {
+        let mut body = json!({"v": 1, "base": h('4'), "module": "rig", "ops": []});
         let (name, bytes) = frame(ObjectKind::Proposal, &body);
-        let inspected = inspect(&name, &bytes).expect("unknown members are accepted");
+        let inspected = inspect(&name, &bytes).expect("a proposal");
         assert_eq!(inspected.edges, vec![edge(&h('4'), ROLE_BASE, false)]);
+        body["extra"] = json!(true);
+        let (name, bytes) = frame(ObjectKind::Proposal, &body);
+        assert_eq!(
+            inspect(&name, &bytes).expect_err("unknown").outcome,
+            "member-not-syncable"
+        );
         let (name, bytes) = frame(ObjectKind::Proposal, &json!({"v": 1}));
         assert_eq!(
             inspect(&name, &bytes).expect_err("no base").outcome,
@@ -686,15 +1242,15 @@ mod tests {
             ("proposal", h('3').as_str())
         );
         assert_eq!(row.outcome, "approved");
-        for bad in [
-            json!({"outcome": "maybe"}),
-            json!({"surface": "fax"}),
-            json!({"unknown": 1}),
+        for (bad, outcome) in [
+            (json!({"outcome": "maybe"}), "decision-invalid"),
+            (json!({"surface": "fax"}), "decision-invalid"),
+            (json!({"unknown": 1}), "member-not-syncable"),
         ] {
             let (name, bytes) = decision(bad);
             assert_eq!(
                 inspect(&name, &bytes).expect_err("invalid").outcome,
-                "decision-invalid"
+                outcome
             );
         }
     }

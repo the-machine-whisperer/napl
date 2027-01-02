@@ -1,0 +1,10 @@
+---
+module: pricing
+deps: []
+roots: [pricing]
+targets: [rust]
+---
+
+# Discounts
+
+Expose a public function discount that takes an amount and a percent and returns the amount less that percentage, both as integers.

@@ -24,7 +24,7 @@ entries:
     file: "crates/napl/src/proposals.rs"
     lines:
       - 62
-      - 249
+      - 258
     note: "a proposal lives as a local draft, a shared ref or a provenance record, read through one view"
   - promptLines:
       - 61
@@ -47,16 +47,16 @@ entries:
       - 164
     file: "crates/napl/src/proposals.rs"
     lines:
-      - 457
-      - 1103
+      - 466
+      - 1137
     note: "the states of a proposal are derived from drafts, refs and decisions"
   - promptLines:
       - 166
       - 172
     file: "crates/napl/src/proposals.rs"
     lines:
-      - 1105
-      - 1194
+      - 1139
+      - 1228
     note: "a person editing the prompt moves a proposal to the state the edit makes true"
   - promptLines:
       - 174
@@ -79,16 +79,16 @@ entries:
       - 411
     file: "crates/napl/src/proposals.rs"
     lines:
-      - 1264
-      - 1356
+      - 1298
+      - 1390
     note: "what a commit lands is recorded as provenance"
   - promptLines:
       - 413
       - 427
     file: "crates/napl/src/proposals.rs"
     lines:
-      - 1401
-      - 1553
+      - 1435
+      - 1587
     note: "napl proposal lists, shows, shares and withdraws the drafts"
   - promptLines:
       - 429
@@ -99,20 +99,20 @@ entries:
       - 395
     note: "napl config principal reads or sets who decisions are recorded as, from the git identity or a config file"
   - promptLines:
-      - 451
-      - 470
+      - 433
+      - 433
     file: "crates/napl/src/proposals.rs"
     lines:
       - 38
-      - 39
-    note: "the limits of an id and of the HMAC key"
+      - 38
+    note: "an id is at most 128 characters"
   - promptLines:
       - 196
       - 198
     file: "crates/napl/src/proposals.rs"
     lines:
-      - 669
-      - 718
+      - 703
+      - 752
     note: "a listing keeps each prompt it read and the paths one walk found, for every proposal it holds"
   - promptLines:
       - 198
@@ -143,24 +143,24 @@ entries:
       - 199
     file: "crates/napl/src/proposals.rs"
     lines:
-      - 879
-      - 888
+      - 913
+      - 922
     note: "one Listing, and so one Readings, serves a whole listing"
   - promptLines:
-      - 453
-      - 456
+      - 461
+      - 461
     file: "crates/napl/src/proposals.rs"
     lines:
-      - 466
-      - 487
-    note: "drafts close to the policy retention are reported as expiring"
+      - 473
+      - 505
+    note: "expiring names the drafts 14 days or less from the days their removal comes"
   - promptLines:
       - 453
-      - 458
+      - 461
     file: "crates/napl/src/proposals.rs"
     lines:
-      - 489
-      - 503
+      - 508
+      - 575
     note: "drafts expire after the retention and local decisions after the longer of it and 90 days"
   - promptLines:
       - 373
@@ -170,3 +170,59 @@ entries:
       - 1048
       - 1056
     note: "the decision record of an approval by policy names the surface auto-policy, one of the closed list"
+  - promptLines:
+      - 124
+      - 125
+    file: "crates/napl/src/proposals.rs"
+    lines:
+      - 39
+      - 39
+    note: "the block of the HMAC-SHA256 under the workspace secret"
+  - promptLines:
+      - 453
+      - 454
+    file: "crates/napl/src/proposals.rs"
+    lines:
+      - 516
+      - 516
+    note: "the sweep takes the days retention answers for the workspace"
+  - promptLines:
+      - 466
+      - 467
+    file: "crates/napl/src/proposals.rs"
+    lines:
+      - 223
+      - 250
+    note: "adopt moves drafts, statuses and every local decision, never over a file already there"
+  - promptLines:
+      - 467
+      - 470
+    file: "crates/napl/src/proposals.rs"
+    lines:
+      - 238
+      - 244
+    note: "the days of the source are noted for the new directory and synced before a file moves"
+  - promptLines:
+      - 471
+      - 471
+    file: "crates/napl/src/proposals.rs"
+    lines:
+      - 495
+      - 495
+    note: "a note counts in expiring"
+  - promptLines:
+      - 471
+      - 471
+    file: "crates/napl/src/proposals.rs"
+    lines:
+      - 533
+      - 534
+    note: "a note counts in the sweep"
+  - promptLines:
+      - 471
+      - 472
+    file: "crates/napl/src/proposals.rs"
+    lines:
+      - 356
+      - 361
+    note: "storing a draft registers the checkout"

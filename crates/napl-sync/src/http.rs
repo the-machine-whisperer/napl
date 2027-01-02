@@ -16,7 +16,7 @@ use crate::outcome::{unavailable, Result};
 use crate::workspace::Workspace;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 pub const TRIES: u32 = 5;
 const FIRST_WAIT: Duration = Duration::from_millis(500);
@@ -55,13 +55,13 @@ pub fn json_payload(bytes: Vec<u8>) -> Payload {
     }
 }
 
-fn says_frozen(answer: &Answer) -> bool {
+pub(crate) fn says_frozen(answer: &Answer) -> bool {
     answer.status == 503
         && serde_json::from_slice::<serde_json::Value>(&answer.body)
             .is_ok_and(|body| body["outcome"] == "frozen")
 }
 
-fn named_wait(body: &[u8], header: Option<u64>) -> Option<u64> {
+pub(crate) fn named_wait(body: &[u8], header: Option<u64>) -> Option<u64> {
     serde_json::from_slice::<serde_json::Value>(body)
         .ok()
         .and_then(|body| body["retryAfterSeconds"].as_u64())
@@ -126,7 +126,7 @@ impl Http {
         }
     }
 
-    fn wait(&self, tries: u32, named: Option<u64>) -> Result<()> {
+    pub(crate) fn wait(&self, tries: u32, named: Option<u64>) -> Result<()> {
         let random = RandomState::new().hash_one(tries);
         let wait = wait_before(tries, named, self.waited.get(), random).ok_or_else(|| {
             unavailable(format!(
@@ -161,6 +161,17 @@ impl Http {
         url: &str,
         bearer: Option<&str>,
         payload: Option<&Payload>,
+    ) -> Result<Tried<Answer>> {
+        self.send_once_within(method, url, bearer, payload, REQUEST_TIMEOUT)
+    }
+
+    pub fn send_once_within(
+        &self,
+        method: Method,
+        url: &str,
+        bearer: Option<&str>,
+        payload: Option<&Payload>,
+        limit: Duration,
     ) -> Result<Tried<Answer>> {
         let mut request = Request::builder()
             .method(method)
@@ -201,7 +212,7 @@ impl Http {
         };
         let (answer, retry_after, notice) = self
             .runtime
-            .block_on(async { tokio::time::timeout(REQUEST_TIMEOUT, exchange).await })
+            .block_on(async { tokio::time::timeout(limit, exchange).await })
             .map_err(|_| unavailable("the server did not answer in time"))??;
         let failed = answer.status >= 500 && !says_frozen(&answer);
         self.notices.take(notice, !failed);

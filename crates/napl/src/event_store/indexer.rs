@@ -206,6 +206,11 @@ fn staged_writer(name: &str) -> Option<u64> {
     after.split('-').next()?.parse().ok()
 }
 
+pub fn staged_base(name: &str) -> Option<&str> {
+    staged_writer(name)?;
+    name.split_once(STAGED).map(|(base, _)| base)
+}
+
 pub fn drop_staged(dir: &Path) -> bool {
     let Ok(entries) = fs::read_dir(dir) else {
         return false;
@@ -272,7 +277,7 @@ pub fn sweep_reporting(
     for (name, lines) in &removal.rewrites {
         let path = segments_dir.join(name);
         if fs::read(&path).is_ok_and(|bytes| bytes != *lines) {
-            let _ = write_private_atomic(&path, lines);
+            rewrite(&path, lines);
         }
     }
     doomed
@@ -280,6 +285,17 @@ pub fn sweep_reporting(
         .filter(|name| !held.contains(name.as_str()))
         .filter(|name| fs::remove_file(segments_dir.join(name)).is_ok())
         .count()
+}
+
+fn rewrite(path: &Path, lines: &[u8]) {
+    let written = fs::metadata(path).and_then(|found| found.modified());
+    let rewritten = write_private_atomic(path, lines);
+    if let (Ok(written), Ok(())) = (written, rewritten) {
+        let _ = File::options()
+            .write(true)
+            .open(path)
+            .and_then(|file| file.set_modified(written));
+    }
 }
 
 fn made_of(name: &str) -> Option<u64> {

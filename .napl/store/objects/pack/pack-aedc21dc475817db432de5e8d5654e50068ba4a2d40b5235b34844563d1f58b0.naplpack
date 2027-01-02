@@ -1,0 +1,682 @@
+napl-store pack v1 14
+napl-store blob v1 14458
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use serde_json::{json, Value};
+
+use crate::canon::canonical_bytes;
+use crate::cli::{
+    flag, resolve_workspace, usage, value, CliResult, CommandSpec, FlagSpec, WORKSPACE_FLAG,
+};
+use crate::disk;
+use crate::error::{error, OutcomeCode, Result};
+use crate::event_store::reader::{self, Record, Scan};
+use crate::event_store::{checkouts, clock, indexer, layout, links, record, snapshot, ulid};
+use crate::hook::HARNESSES;
+use crate::mcp::PROTOCOL_VERSIONS;
+use crate::principal::{principal, UNRESOLVED};
+use crate::proposals;
+use crate::store_view::get_object;
+
+const DAY_MILLIS: u64 = 86_400_000;
+const PROJECT_MAX: usize = 128;
+const UNLINKED: &str = "unlinked";
+const OTHER: &str = "other";
+const INVALID: &str = "invalid";
+const NEVER: &str = "never";
+const PROPOSAL_OUTCOMES: [&str; 4] = [INVALID, "proposed", "landed", "conflict"];
+const ATTEMPTS: [&str; 4] = ["1", "2", "3+", NEVER];
+const DISPOSITION_COUNTS: [&str; 7] = [
+    "captured",
+    "amended",
+    "no-spec-change",
+    "transient",
+    "deferred",
+    "abandoned",
+    OTHER,
+];
+const GAP_TYPES: [&str; 19] = [
+    reader::TORN_TAIL,
+    reader::CORRUPT_RECORD,
+    reader::EMPTY_SEGMENT,
+    reader::HOOK_INCOMPLETE,
+    reader::UNREADABLE_SEGMENT,
+    links::NO_HOOK_GAP,
+    links::HOOKS_MISSING_GAP,
+    crate::requires::SKEW_REASON,
+    "payload-too-large",
+    "malformed-payload",
+    "hook-response-failed",
+    "unattributed-change",
+    snapshot::TOO_LARGE_GAP,
+    snapshot::FAILED_GAP,
+    "gate-bypassed",
+    proposals::DRAFT_EXPIRED_GAP,
+    indexer::PROMPT_EXPIRED_GAP,
+    checkouts::GONE_GAP,
+    OTHER,
+];
+const DECISION_OUTCOMES: [&str; 9] = [
+    "approved",
+    "rejected",
+    "edited",
+    "update-spec",
+    "update-code",
+    "accept-divergence",
+    "resolved",
+    "answered",
+    OTHER,
+];
+const DURATION_EDGES: [u64; 11] = [
+    1_000, 2_000, 5_000, 10_000, 15_000, 20_000, 30_000, 45_000, 60_000, 120_000, 300_000,
+];
+
+const STATS_FLAGS: &[FlagSpec] = &[
+    value(
+        "--export",
+        "the ISO week, as YYYY-Www, to write to napl-stats-<week>.json in the current directory",
+    ),
+    WORKSPACE_FLAG,
+];
+
+pub fn commands() -> &'static [CommandSpec] {
+    &[CommandSpec {
+        name: "stats",
+        example: "napl stats --export 2026-W52",
+        summary: "count one week's napl activity for the project; nothing is sent anywhere",
+        usage: "napl stats [--export <YYYY-Www>] [--workspace <path>]",
+        flags: STATS_FLAGS,
+        passthrough: false,
+        run: run_stats,
+    }]
+}
+
+type Tally = BTreeMap<&'static str, u64>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Week {
+    label: String,
+    start: u64,
+    end: u64,
+}
+
+impl Week {
+    fn holds(&self, millis: u64) -> bool {
+        (self.start..self.end).contains(&millis)
+    }
+
+    fn holds_id(&self, id: &str) -> bool {
+        ulid::millis_of(id).is_some_and(|millis| self.holds(millis))
+    }
+
+    fn holds_time(&self, at: &str) -> bool {
+        at >= clock::rfc3339(self.start).as_str() && at < clock::rfc3339(self.end).as_str()
+    }
+}
+
+fn days_from_civil(year: u64, month: u64, day: u64) -> u64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year / 400;
+    let year_of_era = year % 400;
+    let shifted_month = (month + 9) % 12;
+    let day_of_year = (153 * shifted_month + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
+fn weekday(days: u64) -> u64 {
+    (days + 3) % 7
+}
+
+fn week_of(year: u64, number: u64) -> Option<Week> {
+    if !(1971..=9998).contains(&year) || number == 0 || number > 53 {
+        return None;
+    }
+    let fourth = days_from_civil(year, 1, 4);
+    let monday = fourth - weekday(fourth) + (number - 1) * 7;
+    (monday + 3 < days_from_civil(year + 1, 1, 1)).then(|| Week {
+        label: format!("{year:04}-W{number:02}"),
+        start: monday * DAY_MILLIS,
+        end: (monday + 7) * DAY_MILLIS,
+    })
+}
+
+fn parse_week(text: &str) -> Option<Week> {
+    let (year, number) = text.split_once("-W")?;
+    let digits = |part: &str, length: usize| {
+        (part.len() == length && part.bytes().all(|byte| byte.is_ascii_digit()))
+            .then(|| part.parse::<u64>().ok())
+            .flatten()
+    };
+    week_of(digits(year, 4)?, digits(number, 2)?)
+}
+
+fn week_containing(millis: u64) -> Option<Week> {
+    let days = millis / DAY_MILLIS;
+    let thursday = days + 3 - weekday(days);
+    let year: u64 = clock::rfc3339(thursday * DAY_MILLIS)
+        .get(..4)?
+        .parse()
+        .ok()?;
+    week_of(year, (thursday - days_from_civil(year, 1, 1)) / 7 + 1)
+}
+
+fn tally(keys: &[&'static str]) -> Tally {
+    keys.iter().map(|key| (*key, 0)).collect()
+}
+
+fn bump(counts: &mut Tally, key: &str) {
+    let known = if counts.contains_key(key) { key } else { OTHER };
+    if let Some(count) = counts.get_mut(known) {
+        *count += 1;
+    }
+}
+
+fn attempt_bucket(number: u64) -> &'static str {
+    match number {
+        1 => "1",
+        2 => "2",
+        _ => "3+",
+    }
+}
+
+fn chain_of(attempt: &Value) -> String {
+    let events: BTreeSet<&str> = attempt["events"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if events.is_empty() {
+        return format!("module {}", attempt["module"].as_str().unwrap_or_default());
+    }
+    events.into_iter().collect::<Vec<&str>>().join(" ")
+}
+
+fn proposal_counts(records: &[Record], week: &Week) -> Value {
+    let mut by_outcome = tally(&PROPOSAL_OUTCOMES);
+    let mut by_attempt = tally(&ATTEMPTS);
+    let mut open: BTreeMap<String, (u64, &str)> = BTreeMap::new();
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    for found in records {
+        if record::kind_of(&found.value) != Some("attempt") {
+            continue;
+        }
+        if let Some(proposal) = found.value["proposal"].as_str() {
+            if !seen.insert(proposal) {
+                continue;
+            }
+        }
+        let outcome = found.value["outcome"].as_str().unwrap_or_default();
+        let chain = chain_of(&found.value);
+        let number = open.get(&chain).map_or(0, |(count, _)| *count) + 1;
+        if week.holds_id(&found.id) {
+            bump(&mut by_outcome, outcome);
+        }
+        if outcome == INVALID {
+            open.insert(chain, (number, &found.id));
+            continue;
+        }
+        open.remove(&chain);
+        if week.holds_id(&found.id) {
+            bump(&mut by_attempt, attempt_bucket(number));
+        }
+    }
+    for (_, last) in open.values() {
+        if week.holds_id(last) {
+            bump(&mut by_attempt, NEVER);
+        }
+    }
+    json!({"byOutcome": by_outcome, "byAttempt": by_attempt})
+}
+
+struct Prompts {
+    by_harness: BTreeMap<&'static str, Tally>,
+    reconciled: u64,
+    captured: u64,
+}
+
+fn prompt_counts(records: &[Record], week: &Week) -> Prompts {
+    let dispositions = reader::latest_dispositions(records);
+    let mut by_harness: BTreeMap<&'static str, Tally> = HARNESSES
+        .iter()
+        .map(|harness| (*harness, tally(&DISPOSITION_COUNTS)))
+        .collect();
+    let mut sessions: BTreeMap<(String, String), bool> = BTreeMap::new();
+    let mut captured = 0;
+    for event in links::captured(records) {
+        if !week.holds_id(&event.id) {
+            continue;
+        }
+        captured += 1;
+        let disposition = dispositions
+            .get(&event.id)
+            .and_then(|found| found.value["disposition"].as_str());
+        let harness = HARNESSES
+            .iter()
+            .find(|known| **known == event.harness)
+            .copied()
+            .unwrap_or("generic");
+        if let Some(counts) = by_harness.get_mut(harness) {
+            bump(counts, "captured");
+            if let Some(disposition) = disposition {
+                bump(counts, disposition);
+            }
+        }
+        let reconciled = sessions
+            .entry((event.harness, event.session))
+            .or_insert(true);
+        *reconciled &= disposition.is_some();
+    }
+    Prompts {
+        by_harness,
+        reconciled: sessions.values().filter(|reconciled| **reconciled).count() as u64,
+        captured,
+    }
+}
+
+fn gap_counts(scan: &Scan, week: &Week) -> Tally {
+    let mut by_type = tally(&GAP_TYPES);
+    for gap in &scan.gaps {
+        let made = gap.segment.get(..ulid::LENGTH);
+        if made.is_some_and(|made| week.holds_id(made)) {
+            bump(&mut by_type, gap.reason);
+        }
+    }
+    for found in &scan.records {
+        if record::kind_of(&found.value) == Some("gap") && week.holds_id(&found.id) {
+            bump(
+                &mut by_type,
+                found.value["reason"].as_str().unwrap_or_default(),
+            );
+        }
+    }
+    by_type
+}
+
+fn session_counts(records: &[Record], week: &Week) -> Tally {
+    let mut by_revision = tally(&[PROTOCOL_VERSIONS[0], PROTOCOL_VERSIONS[1], OTHER]);
+    for found in records {
+        if record::kind_of(&found.value) == Some("mcp-session") && week.holds_id(&found.id) {
+            bump(
+                &mut by_revision,
+                found.value["revision"].as_str().unwrap_or_default(),
+            );
+        }
+    }
+    by_revision
+}
+
+fn decisions_in(workspace: &Path, week: &Week) -> Vec<Value> {
+    let mut found: BTreeMap<String, Value> =
+        proposals::local_decisions(workspace).into_iter().collect();
+    let store = disk::open(workspace);
+    for name in proposals::recorded_objects(&store) {
+        if let Ok((napl_store::store_hash::ObjectKind::Decision, bytes)) = get_object(&store, &name)
+        {
+            if let Ok(decision) = serde_json::from_slice(&bytes) {
+                found.insert(name, decision);
+            }
+        }
+    }
+    found
+        .into_values()
+        .filter(|decision| {
+            decision["at"]
+                .as_str()
+                .is_some_and(|at| week.holds_time(at))
+        })
+        .collect()
+}
+
+fn decision_counts(decisions: &[Value]) -> Value {
+    let mut by_outcome = tally(&DECISION_OUTCOMES);
+    let mut durations: Vec<u64> = Vec::new();
+    for decision in decisions {
+        bump(
+            &mut by_outcome,
+            decision["outcome"].as_str().unwrap_or_default(),
+        );
+        durations.extend(decision["durationMs"].as_u64());
+    }
+    let histogram: Vec<Value> = DURATION_EDGES
+        .iter()
+        .map(|edge| {
+            let within = durations
+                .iter()
+                .filter(|duration| *duration <= edge)
+                .count();
+            json!({"leMs": edge, "count": within})
+        })
+        .chain([json!({"leMs": null, "count": durations.len()})])
+        .collect();
+    json!({"byOutcome": by_outcome, "durationMsHistogram": histogram})
+}
+
+fn active_principals(workspace: &Path, decisions: &[Value], captured: u64) -> Value {
+    let mut principals: BTreeSet<String> = decisions
+        .iter()
+        .filter_map(|decision| decision["principal"].as_str().map(str::to_string))
+        .collect();
+    if captured > 0 {
+        principals.insert(principal(workspace).id);
+    }
+    principals.remove(UNRESOLVED);
+    match principals.len() {
+        0 | 1 => json!("lt2"),
+        count => json!(count),
+    }
+}
+
+fn project(workspace: &Path) -> String {
+    std::fs::read(workspace.join(disk::REMOTE_FILE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|remote| remote["project"].as_str().map(str::to_string))
+        .filter(|name| {
+            !name.is_empty()
+                && name.len() <= PROJECT_MAX
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+        })
+        .unwrap_or_else(|| UNLINKED.to_string())
+}
+
+fn report(workspace: &Path, week: &Week) -> Result<Value> {
+    let scan = links::history(workspace).map_err(|err| {
+        error(
+            OutcomeCode::IoError,
+            format!("the local event store is unreadable: {err}"),
+        )
+    })?;
+    let prompts = prompt_counts(&scan.records, week);
+    let decisions = decisions_in(workspace, week);
+    Ok(json!({
+        "v": 1,
+        "project": project(workspace),
+        "week": week.label,
+        "napl": env!("CARGO_PKG_VERSION"),
+        "proposals": proposal_counts(&scan.records, week),
+        "dispositions": {"byHarness": prompts.by_harness},
+        "captureGaps": {"byType": gap_counts(&scan, week)},
+        "decisions": decision_counts(&decisions),
+        "mcpSessions": {"byRevision": session_counts(&scan.records, week)},
+        "sessions": prompts.reconciled,
+        "activePrincipals": active_principals(workspace, &decisions, prompts.captured),
+    }))
+}
+
+fn run_stats(cwd: &Path, args: &[String]) -> Result<CliResult> {
+    let workspace = resolve_workspace(cwd, args)?;
+    let export = flag(args, "--export")?;
+    let week = match &export {
+        Some(text) => parse_week(text),
+        None => week_containing(clock::now_millis()),
+    }
+    .ok_or_else(|| usage("--export takes an ISO week as YYYY-Www, for example 2026-W52"))?;
+    let counted = canonical_bytes(&report(&workspace, &week)?);
+    if export.is_none() {
+        return Ok(CliResult {
+            stdout: counted,
+            exit_code: 0,
+        });
+    }
+    let path = cwd.join(format!("napl-stats-{}.json", week.label));
+    layout::write_private_atomic(&path, &counted).map_err(|err| {
+        error(
+            OutcomeCode::IoError,
+            format!("{} is not writable: {err}", path.display()),
+        )
+    })?;
+    Ok(CliResult {
+        stdout: canonical_bytes(&json!({
+            "v": 1,
+            "outcome": "exported",
+            "week": week.label,
+            "path": path.to_string_lossy(),
+        })),
+        exit_code: 0,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn iso_weeks_start_on_monday_and_week_53_exists_only_in_long_years() {
+        let week = parse_week("2026-W52").unwrap();
+        assert_eq!(clock::rfc3339(week.start), "2026-12-21T00:00:00.000Z");
+        assert_eq!(clock::rfc3339(week.end), "2026-12-28T00:00:00.000Z");
+        assert_eq!(week_containing(week.end - 1), Some(week));
+        assert!(parse_week("2026-W53").is_some());
+        assert_eq!(parse_week("2025-W53"), None);
+        assert_eq!(parse_week("2026-W00"), None);
+        assert_eq!(parse_week("2026-52"), None);
+    }
+}
+napl-store snapshot v1 3975
+{"contractVersion":5,"event":"46d6e8b2b35ccd8749d00bd10dd0ca7c63fc059da6260b18b80302af07a65c02","migrations":["27e670df50156227e15c31670168a538888eb3985cee4b77f3f0a7104cc82887"],"parents":["36373aa89e81a78909ea0f42cea3db6b93a6993afaf94692a741f2f31dacf565"],"states":[{"module":"adopt","state":"01c1ee020e21081b617af44268ed47674aef35edd2c02f5124f1d22f1b7286bd","target":"rust"},{"module":"agent","state":"b828fdf5c059679a2122ba752aca46952521717ada15cd234265b47958d8ff6f","target":"rust"},{"module":"ci","state":"f449312063cb6d1716a8bc3fde85f1b0db5e22fe80c229dbb7b36b0186715bca","target":"rust"},{"module":"commands","state":"7f311391b6e478030dfa9636474716fd9aa09e42a5dabbe7ae68322010164cfe","target":"rust"},{"module":"digest","state":"0af49fe5f30c70243ff0ad3d29da50088247830a8d6c5a871e1ce17e89314c25","target":"rust"},{"module":"doctor","state":"71c057b281c61a95421b1d1a6aa35168f8a9ca6d3676d8eac77a13527cccc7a7","target":"rust"},{"module":"drift","state":"e6b3ea15531b01353a37b394deee6c14a56d1de12459fdc6004096d7602f3c2c","target":"rust"},{"module":"hook","state":"efc6ef1d4e928cc5cdbc8015a54d5b5704cf06022d017f3d5fcff0e9203c24b8","target":"rust"},{"module":"installers","state":"e6f91090c352bd33abfea0b4376dfae199831ef6d00d0a94716ee2a01433ba5b","target":"rust"},{"module":"interop","state":"be227b0a77562fe1e3daab01fe11522a63816d07cca9265d33541f899ed20c4b","target":"rust"},{"module":"kinds","state":"e10f26a0fbc4e9361ae70788e2ba4d40cc985e346b253b446ab7eac67fed3943","target":"rust"},{"module":"mcp","state":"6f7b2905f832cb0b87ae0d36ad430261180b306093a2f887e7b22da9cc488450","target":"rust"},{"module":"merge","state":"60c3551477cd400f8f998a39515884c089fa4ea99fe07272080fda459489623a","target":"rust"},{"module":"migrate","state":"18820271433345da7e31bb0fbfeb6ea165c6c7afceb6f21ffadb14236201e146","target":"rust"},{"module":"napl","state":"15600f5384a21ac7fa69cc50f5cf6c5359cb0b8eab2259608ce74789b04950db","target":"rust"},{"module":"napl_redact","state":"d6a585fcd5146528df65f842f6c05d740b63d8f0c79e5efd23291e2e93b3b7a3","target":"rust"},{"module":"napl_store","state":"d784b4e89066859d6506ebc83ca08c35b014931d17eea905561327ea32fbc678","target":"rust"},{"module":"napl_sync","state":"009db1e0ce4de1c066490c56ebadbb3747362ecab9d9e52c262913526ef473ec","target":"rust"},{"module":"napl_sync_api","state":"ad5057daa83cd022166d16cf897c92ad113ab7afa6cd70281ae33acb1b4fa73e","target":"rust"},{"module":"proposals","state":"a03dbbd85ce15bbd4eaf44f9e840d7f2c55d34cae62910fde38faac0a1fea883","target":"rust"},{"module":"query","state":"b20e22fa5fd0935ed6b0790bffa40466cea5db9d4132281bd8575c687c5be69e","target":"rust"},{"module":"reanchor","state":"ea880b6c4574d0392a76f42f824b0c5380a3c283fb6e50dea826c6a963ca505c","target":"rust"},{"module":"reconcile","state":"47cc2903d3a00eaedaafeb1263c58e14bceef50cee31cde8b6dd90fdeb430f00","target":"rust"},{"module":"review","state":"53875bdb8732156a91d94c50640f16520eb8e52cfe04369a4ef06310502ca566","target":"rust"},{"module":"scrub","state":"33623cd3e1c6aa5fb39a7d7ff9b02c8d1984294ea1701651000ebf61d7484484","target":"rust"},{"module":"serve","state":"74a1113ee1641108b9ee92ea2403587cec76b4adf5b1c7248e946670f9241389","target":"rust"},{"module":"stats","state":"a30c8f2c8d8914e51783bcb23202134daead2df725078f651cc865e1812c060a","target":"rust"},{"module":"store_kinds","state":"4db8155098c60def7ddafaee711ec1b0f6c988c80bf178686a4c65e01ba2984d","target":"rust"},{"module":"store_linemap","state":"9bac8792b0eb6b98660cbf0c97c52ce4183b3c638d2b7319d584ab8337044984","target":"rust"},{"module":"store_merge","state":"b37dc5dd0c5d8a3b854887b5c74b1ab9c1d7413f95dfa3ba57fbdf088e1f55c4","target":"rust"},{"module":"store_pack","state":"4c4edf03a71ffec91d4bdf79c790c401715f9da1d9aa607c63aa16eadf51385f","target":"rust"},{"module":"usage_proxy","state":"343c98d8b0d303a1296178b6513562326462c9d366576371b31e8ccda3fec5f1","target":"rust"},{"module":"verdicts","state":"12f2f7afcf79e70166e5328bb5588f6b207666c7b08f45e6faeb2ced007cc586","target":"rust"}]}
+napl-store receipt v1 703
+{"baseStateKey":"fb49244dc3a6a19f0cc1ae7ed7a1446fc1ef912416a0101ca9aa9a642aa2affc","baseStoreSnapshot":"36373aa89e81a78909ea0f42cea3db6b93a6993afaf94692a741f2f31dacf565","baseWorkspaceHash":"d580ff8e13714481fb32b7e59a916e64063c4358fc647955b583bb65dd84d81c","candidateTreeHash":"d3db5594ce1aa672c4fd5be90446673d5f9a441b218b5fca892a7b539652d2c3","contractVersion":5,"inputKey":"d657e9d3eb55a458ddfce3b3da9bb09f744546ee346a7d8d25c7b736a2aa744b","module":"stats","outputManifest":[{"hash":"003a1c46c535ae79be58afb52e7c853226647d5bd2f1b7e1f0537634f58df449","path":"crates/napl/src/stats.rs"}],"receiptVersion":1,"sliceHash":"abab16bd0276b1dbdccf0ab230fac6dde3d0e61ee8c9589d1f1706cb1840b5a4","target":"rust"}
+napl-store receipt v1 832
+{"baseStateKey":"fb49244dc3a6a19f0cc1ae7ed7a1446fc1ef912416a0101ca9aa9a642aa2affc","baseStoreSnapshot":"36373aa89e81a78909ea0f42cea3db6b93a6993afaf94692a741f2f31dacf565","baseWorkspaceHash":"d580ff8e13714481fb32b7e59a916e64063c4358fc647955b583bb65dd84d81c","candidateTreeHash":"d3db5594ce1aa672c4fd5be90446673d5f9a441b218b5fca892a7b539652d2c3","contractVersion":5,"inputKey":"d657e9d3eb55a458ddfce3b3da9bb09f744546ee346a7d8d25c7b736a2aa744b","module":"stats","outputManifest":[{"hash":"003a1c46c535ae79be58afb52e7c853226647d5bd2f1b7e1f0537634f58df449","path":"crates/napl/src/stats.rs"}],"receiptVersion":1,"reported":{"evidence":"unavailable","gates":"unavailable","notes":"unavailable","producer":"unavailable","usage":"unavailable"},"sliceHash":"abab16bd0276b1dbdccf0ab230fac6dde3d0e61ee8c9589d1f1706cb1840b5a4","target":"rust"}
+napl-store blob v1 1391
+module: "stats"
+target: "rust"
+stale: false
+entries:
+  - promptLines:
+      - 3
+      - 14
+    file: "crates/napl/src/stats.rs"
+    lines:
+      - 20
+      - 91
+    note: "the module owns stats.rs and counts one ISO week, with nothing sent anywhere"
+  - promptLines:
+      - 9
+      - 14
+    file: "crates/napl/src/stats.rs"
+    lines:
+      - 116
+      - 161
+    note: "the week is an ISO week parsed from its export name or the current one"
+  - promptLines:
+      - 18
+      - 24
+    file: "crates/napl/src/stats.rs"
+    lines:
+      - 370
+      - 407
+    note: "the exported object has exactly these members, the project name or unlinked"
+  - promptLines:
+      - 25
+      - 31
+    file: "crates/napl/src/stats.rs"
+    lines:
+      - 174
+      - 230
+    note: "proposals are counted by outcome and by the attempt at which they first land"
+  - promptLines:
+      - 32
+      - 38
+    file: "crates/napl/src/stats.rs"
+    lines:
+      - 238
+      - 307
+    note: "dispositions by harness and capture gaps by type"
+  - promptLines:
+      - 39
+      - 63
+    file: "crates/napl/src/stats.rs"
+    lines:
+      - 309
+      - 368
+    note: "decisions are counted by outcome and duration, and active principals"
+  - promptLines:
+      - 36
+      - 38
+    file: "crates/napl/src/stats.rs"
+    lines:
+      - 37
+      - 57
+    note: "the capture gap types counted by name, hooks-missing among them"
+napl-store event v1 158
+{"content":"9dfc538608f62b571a0c9473743ab7dcdc3d0e29a6c7d4e54b82fa53d398d0ab","parents":["88bc6e14c6007e9542f9cc11da703fbbc594bdb5deffed1f686f7d89a386349b"]}
+napl-store tree v1 130
+{"entries":[{"hash":"99981993540cdbb6d886f4df574e87311f8ac44fb0db0d84f9bc5a5d84e693cc","kind":"dir","mode":16384,"name":"napl"}]}
+napl-store tree v1 135
+{"entries":[{"hash":"003a1c46c535ae79be58afb52e7c853226647d5bd2f1b7e1f0537634f58df449","kind":"file","mode":33188,"name":"stats.rs"}]}
+napl-store blob v1 3798
+---
+module: stats
+deps: [napl, hook, mcp, proposals]
+targets: [rust]
+---
+:::docs
+# Numbers about how napl is used
+
+`napl stats` counts one week of this project's napl activity on your
+machine: proposals, what became of your prompts, capture gaps, decisions
+and MCP sessions. `napl stats --export 2026-W52` writes the same counts to a
+file you can read in full. It holds counts, plus the project name, the week
+and napl's version, and nothing is ever sent.
+:::
+# stats: the weekly telemetry export
+
+This module owns `src/stats.rs` (C-24, I-17). The registry projection
+`src/lib.rs` declares `stats` and extends the registry from its command
+table. It reads the event store, the local and stored decisions and
+`.napl/remote.json`, writes only the export file, spawns no process and
+reaches no network.
+
+`napl stats [--export <YYYY-Www>] [--workspace <path>]` counts one ISO week,
+Monday to Monday in UTC. Without `--export` it prints the current week's
+object. With it, it writes that week's object to `napl-stats-<week>.json` in
+the current directory, mode 0600, replacing an earlier export of the same
+week, and prints `{v, outcome: "exported", week, path}`. A week that is not
+an existing ISO week refuses with `usage`.
+
+## The object
+
+Exactly `{v: 1, project, week, napl, proposals, dispositions, captureGaps,
+decisions, mcpSessions, sessions, activePrincipals}`. A field added later is
+a new `v` and a new consent text. Every count map carries all its keys, zero
+included, and no value read from a record is ever written as a key or a
+value: anything outside a closed set counts under `other`.
+
+- `project`: the project name of `.napl/remote.json`, else `unlinked`.
+- `proposals.byOutcome`: the week's `attempt` records by `invalid`,
+  `proposed`, `landed` and `conflict`. A proposal id counts once.
+- `proposals.byAttempt`: amendments by the attempt at which they first
+  passed validation, `1`, `2` or `3+`, or `never`. The attempts of one
+  amendment are those naming the same prompt events (the same module when
+  they name none), up to and including the first that is not `invalid`. An
+  amendment counts in the week of its last attempt.
+- `dispositions.byHarness`: for each harness, the prompt events a person
+  wrote that week, as `captured`, and how many of them carry each
+  disposition.
+- `captureGaps.byType`: the week's capture gaps by reason,
+  `unattributed-change`, `hooks-missing`, `snapshot-too-large`,
+  `snapshot-failed`, `draft-expired`, `prompt-expired` and `checkout-gone`
+  among them.
+- `decisions.byOutcome`: the week's decisions, from this machine and from
+  the store, each counted once.
+- `decisions.durationMsHistogram`: `[{leMs, count}]`, cumulative: the
+  decisions with a `durationMs` at most `leMs`, for 1,000, 2,000, 5,000,
+  10,000, 15,000, 20,000, 30,000, 45,000, 60,000, 120,000 and 300,000 ms,
+  then `leMs: null` for all of them.
+- `mcpSessions.byRevision`: the week's `mcp-session` records by
+  `2026-07-28`, `2025-11-25` and `other`.
+- `sessions`: reconciled sessions, those whose prompt events of the week all
+  have a disposition.
+- `activePrincipals`: the distinct principals of the week's decisions, with
+  this machine's principal when it captured a prompt that week, leaving out
+  `unresolved`. Below 2 it is the string `lt2`, so the object never says a
+  project has one developer.
+
+No principal, session id, event id, module name, path or text appears, and
+nothing is broken down by principal. Prompt events, attempts, gaps and MCP
+sessions are those of this machine; only stored decisions reach across a
+team.
+
+::: test
+name: "the export counts the week and holds nothing below project level"
+given: { planted: [prompts, sessions, principals, module_names, paths] }
+expect: { golden: stats-export, planted_absent: true, one_principal: lt2 }
+:::
+napl-store tree v1 129
+{"entries":[{"hash":"5fdeb3d36739ea00b7a79a142159efe4f30fe3ad6b7b06a77ee5cd6738c1eda3","kind":"dir","mode":16384,"name":"src"}]}
+napl-store transition v1 843
+{"baseStateKey":"fb49244dc3a6a19f0cc1ae7ed7a1446fc1ef912416a0101ca9aa9a642aa2affc","contractVersion":5,"derivedProjections":["crates/napl/src/lib.rs"],"inputKey":"d657e9d3eb55a458ddfce3b3da9bb09f744546ee346a7d8d25c7b736a2aa744b","installPaths":["crates/napl/src/stats.rs"],"module":"stats","newState":"a30c8f2c8d8914e51783bcb23202134daead2df725078f651cc865e1812c060a","readSet":["base-state:fb49244dc3a6a19f0cc1ae7ed7a1446fc1ef912416a0101ca9aa9a642aa2affc","input-key:d657e9d3eb55a458ddfce3b3da9bb09f744546ee346a7d8d25c7b736a2aa744b","target-def:261beca36280b22086e272bfb390db3df6f75f2000285b3acc820adbe2cd3835"],"receipt":"129479580ee21b940e2bd03cfebfad1570d1d980c96f8c21585664fc36a88b45","surface":"e1ae03da58dae7627dd37aad0946caafb559bae9d85f05ffbc09dd995684f472","target":"rust","writeSet":["owned:crates/napl","module-state:rust/stats"]}
+napl-store module-state v1 673
+{"attribution":{"promptHash":"c914e8b3a9b3e568c05091a0425d55cb5dc8111a5f4b4138b7ef30a375805bbd","record":"26b2304eee95bab65db8964f039c64883932020efff68a5f9bb0c168d562bc8d","stale":false},"contractVersion":5,"inputKey":"d657e9d3eb55a458ddfce3b3da9bb09f744546ee346a7d8d25c7b736a2aa744b","module":"stats","outputTree":"d3db5594ce1aa672c4fd5be90446673d5f9a441b218b5fca892a7b539652d2c3","prompt":"8eb6d07f6e8f817f5165bd108fee509be9d366c68c1963fec1b7706103a52219","promptPath":"crates/napl/stats.napl","sliceHash":"abab16bd0276b1dbdccf0ab230fac6dde3d0e61ee8c9589d1f1706cb1840b5a4","surfaceHash":"e1ae03da58dae7627dd37aad0946caafb559bae9d85f05ffbc09dd995684f472","target":"rust"}
+napl-store blob v1 3338
+# stats: the weekly telemetry export
+
+This module owns `src/stats.rs` (C-24, I-17). The registry projection
+`src/lib.rs` declares `stats` and extends the registry from its command
+table. It reads the event store, the local and stored decisions and
+`.napl/remote.json`, writes only the export file, spawns no process and
+reaches no network.
+
+`napl stats [--export <YYYY-Www>] [--workspace <path>]` counts one ISO week,
+Monday to Monday in UTC. Without `--export` it prints the current week's
+object. With it, it writes that week's object to `napl-stats-<week>.json` in
+the current directory, mode 0600, replacing an earlier export of the same
+week, and prints `{v, outcome: "exported", week, path}`. A week that is not
+an existing ISO week refuses with `usage`.
+
+## The object
+
+Exactly `{v: 1, project, week, napl, proposals, dispositions, captureGaps,
+decisions, mcpSessions, sessions, activePrincipals}`. A field added later is
+a new `v` and a new consent text. Every count map carries all its keys, zero
+included, and no value read from a record is ever written as a key or a
+value: anything outside a closed set counts under `other`.
+
+- `project`: the project name of `.napl/remote.json`, else `unlinked`.
+- `proposals.byOutcome`: the week's `attempt` records by `invalid`,
+  `proposed`, `landed` and `conflict`. A proposal id counts once.
+- `proposals.byAttempt`: amendments by the attempt at which they first
+  passed validation, `1`, `2` or `3+`, or `never`. The attempts of one
+  amendment are those naming the same prompt events (the same module when
+  they name none), up to and including the first that is not `invalid`. An
+  amendment counts in the week of its last attempt.
+- `dispositions.byHarness`: for each harness, the prompt events a person
+  wrote that week, as `captured`, and how many of them carry each
+  disposition.
+- `captureGaps.byType`: the week's capture gaps by reason,
+  `unattributed-change`, `hooks-missing`, `snapshot-too-large`,
+  `snapshot-failed`, `draft-expired`, `prompt-expired` and `checkout-gone`
+  among them.
+- `decisions.byOutcome`: the week's decisions, from this machine and from
+  the store, each counted once.
+- `decisions.durationMsHistogram`: `[{leMs, count}]`, cumulative: the
+  decisions with a `durationMs` at most `leMs`, for 1,000, 2,000, 5,000,
+  10,000, 15,000, 20,000, 30,000, 45,000, 60,000, 120,000 and 300,000 ms,
+  then `leMs: null` for all of them.
+- `mcpSessions.byRevision`: the week's `mcp-session` records by
+  `2026-07-28`, `2025-11-25` and `other`.
+- `sessions`: reconciled sessions, those whose prompt events of the week all
+  have a disposition.
+- `activePrincipals`: the distinct principals of the week's decisions, with
+  this machine's principal when it captured a prompt that week, leaving out
+  `unresolved`. Below 2 it is the string `lt2`, so the object never says a
+  project has one developer.
+
+No principal, session id, event id, module name, path or text appears, and
+nothing is broken down by principal. Prompt events, attempts, gaps and MCP
+sessions are those of this machine; only stored decisions reach across a
+team.
+
+::: test
+name: "the export counts the week and holds nothing below project level"
+given: { planted: [prompts, sessions, principals, module_names, paths] }
+expect: { golden: stats-export, planted_absent: true, one_principal: lt2 }
+:::
+napl-store tree v1 132
+{"entries":[{"hash":"5388784309e6957d2a8a1231c1efef97b5e2632002e92aada6467a60f6f0f0a1","kind":"dir","mode":16384,"name":"crates"}]}

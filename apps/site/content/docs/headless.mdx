@@ -44,6 +44,13 @@ napl status
 The prompt is listed under `undispositioned`. napl finds the files it changed by comparing the
 working tree between the `prompt` and the `stop`, so you do not have to report them.
 
+## Codex
+
+[`examples/codex-exec`](https://github.com/conciv-dev/napl/tree/main/examples/codex-exec) is a
+script that runs `codex exec --json` and feeds the run to `napl hook generic`: the prompt, each
+command and file change in the event stream, and the end of the run. It has a stand-in for
+Codex, so you can try it without an account.
+
 ## Recording what the prompt meant
 
 `generic` gets no note, no state digest, no reminder before the run ends and no gate before a

@@ -20,6 +20,9 @@ const WHO_WAIT: Duration = Duration::from_secs(5);
 const TURNS_SIGNED_IN: usize = 2;
 const TURNS_OF_A_TOKEN: usize = 1;
 const TURNS_TO_LEAVE: usize = 2;
+/// How many removals and changes of one org are at the database at once, however
+/// many names ask: the others of the server need connections of endings too.
+const TURNS_OF_AN_ORG: usize = 4;
 const LINE: usize = 50;
 const JOINED: usize = 500;
 const LINE_WAIT: Duration = Duration::from_secs(10);
@@ -107,23 +110,29 @@ impl Asker {
     }
 
     /// The lines a removal or a change of a member waits in, one after the other,
-    /// and how many of each go at once. What is done with a token waits apart from
-    /// what its maker does signed in. The lines are those of the name together
-    /// with its limit, so nobody who holds the name in another org stands in them.
-    fn lines_to_a_member(&self) -> Vec<(String, usize)> {
+    /// how many of each go at once and how many may stand in it. What is done with
+    /// a token waits apart from what its maker does signed in. The first line is
+    /// that of the name together with its limit, so nobody who holds the name in
+    /// another org stands in it. The second is that of the project's org, which
+    /// one owner fills with as many names as they like and nobody else.
+    fn lines_to_a_member(&self) -> Vec<Wanted> {
         let (kind, at_once) = match self.came {
             Came::Token => ("token", TURNS_OF_A_TOKEN),
             _ => ("person", TURNS_SIGNED_IN),
         };
         let whose = counted_for(&self.name, self.limit.as_deref());
-        vec![(format!("{kind} {whose}"), at_once)]
+        let org = self.org.as_deref().unwrap_or_default();
+        vec![
+            (format!("{kind} {whose}"), at_once, LINE),
+            (format!("org {org}"), TURNS_OF_AN_ORG, usize::MAX),
+        ]
     }
 
     /// The same for what ends the very thing it came with. Whoever holds a token
     /// can make others without end, so those wait in a line of their own, and so
     /// does whatever a sign-in can make many of. The first of each line takes
     /// turns with the first of the others.
-    fn lines_to_leave(&self) -> Vec<(String, usize)> {
+    fn lines_to_leave(&self) -> Vec<Wanted> {
         let (kind, at_once) = match (self.came, self.second_hand) {
             (Came::SignIn | Came::UsedRefresh, _) => ("sign-ins", TURNS_TO_LEAVE),
             (Came::Browser, _) => ("browsers", 1),
@@ -132,9 +141,25 @@ impl Asker {
         };
         let whose = counted_for(&self.name, self.limit.as_deref());
         vec![
-            (format!("{kind} {whose}"), at_once),
-            (format!("leaves {whose}"), TURNS_TO_LEAVE),
+            (format!("{kind} {whose}"), at_once, LINE),
+            (format!("leaves {whose}"), TURNS_TO_LEAVE, LINE),
         ]
+    }
+
+    /// Whom its connection counts for while a removal or a change of a member that
+    /// has its turn is carried out: the org of the project it asks about.
+    fn kept_to_change(&self) -> String {
+        format!("changes {}", self.org.as_deref().unwrap_or_default())
+    }
+
+    /// The same while it waits for what ends the very thing it came with: the org
+    /// of a token or of a limited sign-in. A sign-in without a limit asks about no
+    /// project, and is counted by itself.
+    fn kept_to_leave(&self) -> String {
+        match &self.limit {
+            Some(org) => format!("leaves {org}"),
+            None => format!("alone {}", self.name),
+        }
     }
 
     /// What it ends when it ends itself. The same thing is ended once, however
@@ -147,6 +172,10 @@ impl Asker {
         }
     }
 }
+
+/// A line to wait in: whose, how many of it go at once and how many may stand in
+/// it.
+type Wanted = (String, usize, usize);
 
 struct Question {
     hash: String,
@@ -194,7 +223,7 @@ fn too_many() -> SyncError {
 }
 
 /// Waits through the lines of an ending, in all no longer than one may take.
-async fn turns(lines: &Lines, through: Vec<(String, usize)>) -> Result<Vec<Turn>, SyncError> {
+async fn turns(lines: &Lines, through: Vec<Wanted>) -> Result<Vec<Turn>, SyncError> {
     let waiting = async {
         let mut got = Vec::new();
         for line in through {
@@ -207,14 +236,14 @@ async fn turns(lines: &Lines, through: Vec<(String, usize)>) -> Result<Vec<Turn>
         .map_err(|_| too_many())?
 }
 
-async fn turn(lines: &Lines, (whose, at_once): (String, usize)) -> Result<Turn, SyncError> {
+async fn turn(lines: &Lines, (whose, at_once, holds): Wanted) -> Result<Turn, SyncError> {
     let (turns, place) = {
         let mut open = locked(lines);
         let line = open.entry(whose.clone()).or_insert_with(|| Line {
             inside: 0,
             turns: Arc::new(Semaphore::new(at_once)),
         });
-        if line.inside == LINE {
+        if line.inside == holds {
             return Err(too_many());
         }
         line.inside += 1;
@@ -450,7 +479,7 @@ impl Endings {
         let (reply, answer) = oneshot::channel();
         if let Some(under_way) = join(&self.leaving, asker.itself(), reply)? {
             if let Some(peer) = peer {
-                peer.keep();
+                peer.keep(&asker.kept_to_leave());
             }
             let (lines, through) = (self.lines.clone(), asker.lines_to_leave());
             threads().spawn(async move {
@@ -468,17 +497,19 @@ impl Endings {
 
     /// Carries out what ends or changes the access of a member when it is the
     /// caller's turn, in a task of its own: it goes on when the client hangs up,
-    /// and what it took goes back when it is over, whatever happened.
+    /// and what it took goes back when it is over, whatever happened. While it
+    /// waits in a line its connection is as idle as any other, so that those who
+    /// wait, however many orgs they are of, take nobody's place.
     pub(crate) async fn carry_out<T: Send + 'static>(
         &self,
         asker: &Asker,
         peer: Option<&Peer>,
         ending: impl Future<Output = Result<T, SyncError>> + Send + 'static,
     ) -> Result<T, SyncError> {
-        if let Some(peer) = peer {
-            peer.keep();
-        }
         let turns = turns(&self.lines, asker.lines_to_a_member()).await?;
+        if let Some(peer) = peer {
+            peer.keep(&asker.kept_to_change());
+        }
         let going = threads().spawn(async move {
             let _turns = turns;
             ending.await
@@ -494,9 +525,11 @@ mod tests {
     #[tokio::test]
     async fn a_line_has_two_turns_and_an_end_and_goes_when_it_is_empty() {
         let lines = Lines::default();
-        let mine = || turn(&lines, ("person a".to_string(), 2));
+        let mine = || turn(&lines, ("person a".to_string(), 2, LINE));
         let held = [mine().await.expect("a turn"), mine().await.expect("a turn")];
-        assert!(turn(&lines, ("person b".to_string(), 2)).await.is_ok());
+        assert!(turn(&lines, ("person b".to_string(), 2, LINE))
+            .await
+            .is_ok());
         let mut waiting: Vec<_> = (2..LINE).map(|_| Box::pin(mine())).collect();
         for one in &mut waiting {
             let soon = tokio::time::timeout(Duration::from_millis(1), one).await;

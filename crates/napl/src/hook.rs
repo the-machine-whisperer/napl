@@ -242,9 +242,9 @@ fn maintain(store_root: &Path, workspace: Option<&Path>, event: &str) {
         return;
     };
     let checkouts = if event == SESSION_START {
-        checkouts::arrive(workspace)
+        checkouts::arrive(store_root, workspace)
     } else {
-        workspace.map_or(Ok(()), checkouts::register)
+        checkouts::register(store_root)
     };
     if let Err(error) = checkouts {
         note(&format!(
@@ -252,7 +252,7 @@ fn maintain(store_root: &Path, workspace: Option<&Path>, event: &str) {
         ));
     }
     let now = clock::now_millis();
-    let days = workspace.map_or(retention::DEFAULT_DAYS, retention::days);
+    let days = retention::days_at(store_root, &data);
     indexer::sweep(&layout::segments_dir(&data), now, days);
     snapshot::sweep(&data, now, retention::millis(days));
     indexer::compact(&data, now);

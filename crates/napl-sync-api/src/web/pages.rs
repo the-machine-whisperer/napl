@@ -5,7 +5,7 @@ use crate::web::html::{
 use crate::web::view::{Ref, Refs, MAX_LISTED};
 use napl::amend::{outline, sentence_diff};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 const PREAMBLE: &str = "_preamble";
 
@@ -165,17 +165,24 @@ fn depth(sections: &[napl::amend::Section], index: usize) -> usize {
     depth
 }
 
-fn unique(id: String, seen: &mut BTreeSet<String>) -> String {
-    let mut candidate = id.clone();
-    let mut number = 1;
-    while !seen.insert(candidate.clone()) {
+/// `seen` holds every id given out, each with the last number tried after it,
+/// so that a thousand sections of one name are not a million tries.
+fn unique(id: String, seen: &mut BTreeMap<String, usize>) -> String {
+    let Some(&last) = seen.get(&id) else {
+        seen.insert(id.clone(), 1);
+        return id;
+    };
+    let mut number = last + 1;
+    while seen.contains_key(&format!("{id}-{number}")) {
         number += 1;
-        candidate = format!("{id}-{number}");
     }
+    let candidate = format!("{id}-{number}");
+    seen.insert(id, number);
+    seen.insert(candidate.clone(), 1);
     candidate
 }
 
-fn prose(module: &str, source: &str, seen: &mut BTreeSet<String>) -> String {
+fn prose(module: &str, source: &str, seen: &mut BTreeMap<String, usize>) -> String {
     let shape = outline(source);
     let mut out = String::new();
     for (index, section) in shape.sections.iter().enumerate() {
@@ -222,7 +229,7 @@ fn module_section(
     module: &Value,
     id: &str,
     prompts: &Value,
-    seen: &mut BTreeSet<String>,
+    seen: &mut BTreeMap<String, usize>,
 ) -> String {
     let name = text(module, "name");
     let mut facts = vec![format!("kind {}", escape(text(module, "kind")))];
@@ -247,7 +254,7 @@ fn module_section(
 
 pub fn spec(project: &str, branch: &str, refs: &Refs, view: &Value) -> String {
     let modules = items(&view["document"], "modules");
-    let mut seen = BTreeSet::new();
+    let mut seen = BTreeMap::new();
     let ids: Vec<String> = modules
         .iter()
         .map(|module| unique(element_id(&[text(module, "name")]), &mut seen))

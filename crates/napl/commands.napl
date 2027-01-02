@@ -74,8 +74,15 @@ git checks. `--remove` takes back exactly what was added.
 the current directory when no ancestor workspace exists. Running it inside
 an existing workspace changes nothing and reports `already_initialized`;
 it never creates a nested workspace under another workspace and never
-touches an existing store's bytes. The result of init is exactly the
-state a fresh `napl compile` expects: head absent, no modules recorded.
+touches an existing store's bytes. Where the directory it runs in belongs to
+a git repository that lies inside the workspace it found, every form of init
+still uses that workspace and says so: the payload adds `repositoryRoot`,
+the top of that repository, and `detail`, one sentence naming the workspace
+and the repository and saying that the repository gets a workspace of its
+own once it holds an empty `.napl` directory. Everywhere else the payload
+has neither key. Init writes nothing more into the inner repository for it.
+The result of init is exactly the state a fresh `napl compile` expects: head
+absent, no modules recorded.
 Like `git init`, the directory it runs in is the whole story: the
 success payload names that directory as the workspace root, there is
 nothing to configure, and a prompt written beside `.napl` is already

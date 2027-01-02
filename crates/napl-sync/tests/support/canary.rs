@@ -19,7 +19,7 @@ use napl_sync::closure::local_loader;
 use napl_sync::objects::{parse, Object};
 use serde_json::{json, Value};
 
-use crate::support::{filter, hex, Fake, Fault};
+use crate::support::{filter, hex, parts_of, Fake, Fault, Part, BATCH};
 
 pub const GRANT: &str = "rig-token";
 pub const PROJECT: &str = "demo";
@@ -30,11 +30,12 @@ pub const QUOTE_CODE: &str = "crates/quote/src/api.rs";
 pub const SHIPPING: &str = "Shipping is free from 10000 cents.";
 
 const BRANCH: &str = "main";
-const ROUTES: [(&str, &str); 6] = [
+const ROUTES: [(&str, &str); 7] = [
     ("GET", "refs"),
     ("GET", "refs/{ref}"),
     ("POST", "refs/{ref}:cas"),
     ("POST", "objects:missing"),
+    ("POST", "objects"),
     ("PUT", "objects/{sha256}"),
     ("GET", "objects/{sha256}"),
 ];
@@ -927,13 +928,45 @@ pub fn decoded(raw: &[u8]) -> Seen {
         false => rest.to_vec(),
     };
     let mut texts = vec![raw.to_vec(), percent_decoded(head.as_bytes())];
-    let cut_short = read_into(&body, 3, &mut texts);
+    let mut cut_short = read_into(&body, 3, &mut texts);
+    let mut shut = unopenable(&body);
+    for part in batched(&line, &body) {
+        cut_short |= read_into(&part.bytes, 3, &mut texts);
+        shut |= unopenable(&part.bytes);
+    }
     let encoded = header(&head, "content-encoding").is_some_and(|value| value != "identity");
     Seen {
         line,
         raw: raw.to_vec(),
         texts,
-        unopened: cut_short || unopenable(&body) || (encoded && inflated(&body).streams.is_empty()),
+        unopened: cut_short || shut || (encoded && inflated(&body).streams.is_empty()),
+    }
+}
+
+fn batched(line: &str, body: &[u8]) -> Vec<Part> {
+    let mut words = line.split(' ');
+    let several =
+        words.next() == Some("POST") && words.next() == Some(&format!("/v1/p/{PROJECT}/objects"));
+    several
+        .then(|| parts_of(body))
+        .flatten()
+        .unwrap_or_default()
+}
+
+fn uploads_of(raw: &[u8]) -> Vec<(String, bool)> {
+    let (head, body) = parts(raw);
+    let line = head.lines().next().unwrap_or_default();
+    let words: Vec<&str> = line.split(' ').collect();
+    match words[..] {
+        ["PUT", target, _] => {
+            let (path, query) = target.split_once('?').unwrap_or((target, ""));
+            let name = path.rsplit('/').next().unwrap_or_default().to_string();
+            vec![(name, query == "relayed=true")]
+        }
+        _ => batched(line, body)
+            .into_iter()
+            .map(|part| (part.name, part.relayed))
+            .collect(),
     }
 }
 
@@ -1172,7 +1205,14 @@ impl MayLeave {
         value.as_array().is_some_and(|items| items.iter().all(good))
     }
 
-    fn headers(&self, method: &str, head: &str, body: &[u8], wrong: &mut Vec<String>) {
+    fn headers(
+        &self,
+        method: &str,
+        several: bool,
+        head: &str,
+        body: &[u8],
+        wrong: &mut Vec<String>,
+    ) {
         let mut seen = BTreeSet::new();
         for line in head.trim_end_matches("\r\n").split("\r\n").skip(1) {
             let Some((name, value)) = line.split_once(": ") else {
@@ -1188,8 +1228,12 @@ impl MayLeave {
                 "host" => value == self.host,
                 "authorization" => value == format!("Bearer {GRANT}"),
                 "content-type" => {
-                    (method, value) == ("POST", "application/json")
-                        || (method, value) == ("PUT", "application/octet-stream")
+                    let bytes = several || method == "PUT";
+                    match value {
+                        "application/json" => method == "POST" && !several,
+                        "application/octet-stream" => bytes,
+                        _ => false,
+                    }
                 }
                 "content-length" => value == body.len().to_string(),
                 "napl-client" => exact_client(value),
@@ -1358,10 +1402,11 @@ impl MayLeave {
                 true => "a push never asks for events".to_string(),
                 false => "unknown route or method".to_string(),
             });
-            self.headers(method, &head, body, &mut wrong);
+            self.headers(method, false, &head, body, &mut wrong);
             return wrong;
         };
-        self.headers(method, &head, body, &mut wrong);
+        let several = (method, pattern) == ("POST", "objects");
+        self.headers(method, several, &head, body, &mut wrong);
         let asked = match (pattern, method, query) {
             (_, _, None) => true,
             ("objects/{sha256}", "PUT", Some(query)) => query == "relayed=true",
@@ -1374,7 +1419,7 @@ impl MayLeave {
             wrong.push("a body on a GET".to_string());
         }
         let value = serde_json::from_slice::<Value>(body).unwrap_or(Value::Null);
-        if method == "POST" {
+        if method == "POST" && !several {
             if repeated_key(body) {
                 wrong.push("a repeated key".to_string());
             }
@@ -1386,6 +1431,12 @@ impl MayLeave {
             ("PUT", _) if is_name(name) => self.upload(name, query.is_some(), body, &mut wrong),
             ("PUT", _) => wrong.push("an upload under a name that is no hash".to_string()),
             ("POST", "objects:missing") => self.missing(&value, &mut wrong),
+            ("POST", "objects") => match parts_of(body) {
+                Some(listed) => listed.iter().for_each(|part| {
+                    self.upload(&part.name, part.relayed, &part.bytes, &mut wrong);
+                }),
+                None => wrong.push("a batch that cannot be taken apart".to_string()),
+            },
             ("POST", _) => self.swap(name, &value, &mut wrong),
             (_, "objects/{sha256}") if !self.known.contains(name) => {
                 wrong.push("a read of an object nobody named".to_string());
@@ -1525,9 +1576,10 @@ pub struct Pushes {
 }
 
 impl Pushes {
-    pub fn new(rig: &Rig) -> Pushes {
+    pub fn new(rig: &Rig, batch: bool) -> Pushes {
         let fake = Fake::start();
         fake.state().grants.insert(GRANT.to_string());
+        fake.state().batch = batch.then_some(BATCH);
         let wire = Wire::before(&fake.url);
         rig.link(&wire.url);
         let may = MayLeave {
@@ -1643,10 +1695,25 @@ impl Pushes {
         });
     }
 
+    fn expect_uploaded(&mut self, what: &str, wanted: impl Fn(bool) -> bool) {
+        let Some(stage) = self.stages.last_mut() else {
+            return;
+        };
+        let found = stage
+            .requests
+            .iter()
+            .flat_map(|request| uploads_of(&request.raw))
+            .any(|(_, relayed)| wanted(relayed));
+        if !found {
+            stage.broken.push(format!(
+                "vacuous-run: the push {} sent no {what}",
+                stage.name
+            ));
+        }
+    }
+
     pub fn expect_a_relayed_decision(&mut self) {
-        self.expect_sent("relayed decision", |line, _| {
-            line.contains("?relayed=true ")
-        });
+        self.expect_uploaded("relayed decision", |relayed| relayed);
     }
 
     pub fn expect_a_ref_removed(&mut self, id: &str) {
@@ -1657,7 +1724,19 @@ impl Pushes {
     }
 
     pub fn expect_uploads(&mut self) {
-        self.expect_sent("upload", |line, _| line.starts_with("PUT "));
+        self.expect_uploaded("upload", |_| true);
+    }
+
+    pub fn sent_as(&self, batch: bool) -> bool {
+        let lines = || self.requests().map(|request| request.line.as_str());
+        let several = format!("POST /v1/p/{PROJECT}/objects ");
+        match batch {
+            true => {
+                lines().any(|line| line.starts_with(&several))
+                    && !lines().any(|line| line.starts_with("PUT "))
+            }
+            false => lines().any(|line| line.starts_with("PUT ")),
+        }
     }
 
     pub fn answer_503_once(&self) {
@@ -1954,6 +2033,20 @@ fn upload(may: &MayLeave, object: &[u8]) -> Vec<u8> {
     )
 }
 
+fn together(may: &MayLeave, objects: &[&[u8]]) -> Vec<u8> {
+    let mut body = Vec::new();
+    for object in objects {
+        body.extend_from_slice(format!("{} {}\n", hex(object), object.len()).as_bytes());
+        body.extend_from_slice(object);
+    }
+    let line = format!("POST /v1/p/{PROJECT}/objects");
+    let head = String::from_utf8_lossy(&request(&line, may, "", &body))
+        .split_once("\r\n\r\n")
+        .map(|(head, _)| head.replace("application/json", "application/octet-stream"))
+        .unwrap_or_default();
+    [head.as_bytes(), b"\r\n\r\n", &body].concat()
+}
+
 fn caught(may: &MayLeave, raw: &[u8], said: &str) -> bool {
     may.judge(raw).iter().any(|wrong| wrong.ends_with(said))
 }
@@ -1973,6 +2066,9 @@ pub fn judge_controls(rig: &Rig, may: &MayLeave, controls: &mut BTreeMap<String,
                 .is_some_and(|id| may.approved.contains(id))
     });
     let code = std::fs::read(rig.ws.join(QUOTE_CODE)).unwrap_or_default();
+    let approved_sentence = std::fs::read(rig.ws.join(QUOTE_PROMPT))
+        .map(|bytes| envelope_bytes(ObjectKind::Blob, &bytes))
+        .unwrap_or_default();
     let line_map = envelope_bytes(ObjectKind::LineMap, b"{\"lines\":[1]}");
     let refs = format!("GET /v1/p/{PROJECT}/refs");
     let more = String::from_utf8_lossy(&request(&refs, may, "", b""))
@@ -2028,6 +2124,25 @@ pub fn judge_controls(rig: &Rig, may: &MayLeave, controls: &mut BTreeMap<String,
             "a proposal that is not approved",
         ),
         (
+            "a draft proposal uploaded among others",
+            together(
+                may,
+                &[
+                    &approved_sentence,
+                    &draft.expect("a draft in the store").envelope,
+                ],
+            ),
+            "a proposal that is not approved",
+        ),
+        (
+            "a code blob uploaded among others",
+            together(
+                may,
+                &[&approved_sentence, &envelope_bytes(ObjectKind::Blob, &code)],
+            ),
+            "an upload of a code blob",
+        ),
+        (
             "a compare-and-swap with one more field",
             request(&cas, may, "", swap(",\"note\":\"a\"").as_bytes()),
             "unknown field note",
@@ -2078,7 +2193,25 @@ pub fn search_controls(rig: &Rig, token: &str, controls: &mut BTreeMap<String, b
     ]
     .concat();
     let spelled: String = token.bytes().map(|byte| format!("%{byte:02x}")).collect();
+    let spelled_out = format!(
+        "{{\"note\":\"\\u{:04x}{}\"}}",
+        token.chars().next().map_or(0, u32::from),
+        &token[1..]
+    );
+    let escaped = [&b"ordinary"[..], spelled_out.as_bytes()].map(|body| {
+        let envelope = envelope_bytes(ObjectKind::Blob, body);
+        let header = format!("{} {}\n", hex(&envelope), envelope.len());
+        [header.into_bytes(), envelope].concat()
+    });
     for (name, raw) in [
+        (
+            "a token escaped in one object of a batch",
+            framed(
+                &format!("POST /v1/p/{PROJECT}/objects"),
+                "",
+                &escaped.concat(),
+            ),
+        ),
         (
             "zlib of level 3 without a header",
             framed("PUT /x", "", &packed(3, note.as_bytes())),

@@ -157,7 +157,7 @@ function snapshotBody(spec: NewObject, moduleState: string, eventHead: string): 
 
 function proposalBody(spec: NewObject, genesis: string): unknown {
   const base = {v: 1, base: genesis, module: 'rig', ops: [], attribution: [], disposition: 'rig', promptRefs: []}
-  return {...base, rationale: labelOf(spec), parents: spec.parents}
+  return {...base, rationale: [labelOf(spec), ...spec.parents].join('\n')}
 }
 
 function decisionBody(spec: NewObject): unknown {
@@ -204,7 +204,8 @@ function readSnapshot(raw: Record<string, unknown>): ObjectBody {
 }
 
 function readProposal(raw: Record<string, unknown>): ObjectBody {
-  return {tx: labelTx(needString(raw, 'rationale')), parents: needStringArray(raw, 'parents'), seq: 0}
+  const [label = '', ...parents] = needString(raw, 'rationale').split('\n')
+  return {tx: labelTx(label), parents, seq: 0}
 }
 
 function readDecision(raw: Record<string, unknown>): ObjectBody {

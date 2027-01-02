@@ -32,7 +32,7 @@ const USAGE: [&str; 11] = [
     "napl-sync logout [--server <url>]",
     "napl-sync whoami [--server <url>]",
     "napl-sync link --project <id> [--server <url>]",
-    "napl-sync push [--dry-run]",
+    "napl-sync push [--dry-run] [--recheck]",
     "napl-sync pull",
     "napl-sync run [--interval <seconds>]",
     "napl-sync web [--server <url>] [--project <id>]",
@@ -40,7 +40,7 @@ const USAGE: [&str; 11] = [
     "napl-sync token --role <role> [--expires-in <seconds>]",
     "napl-sync service print [--interval <seconds>] [--format systemd|launchd]",
 ];
-const SWITCHES: [&str; 1] = ["dry-run"];
+const SWITCHES: [&str; 2] = ["dry-run", "recheck"];
 
 #[derive(Debug, Clone)]
 pub struct Env {
@@ -113,7 +113,7 @@ fn allowed(command: &str) -> Option<&'static [&'static str]> {
         "link" | "web" => &["project", "server"],
         "invite" => &["principal", "role"],
         "token" => &["expires-in", "role"],
-        "push" => &["dry-run"],
+        "push" => &["dry-run", "recheck"],
         "pull" => &[],
         "run" => &["interval"],
         "service print" => &["interval", "format"],
@@ -641,7 +641,9 @@ fn replied((outcome, body): (&'static str, Map<String, Value>)) -> Reply {
 
 fn push(args: &Args, env: &Env, host: &Host, filter: &Filter) -> Result<Reply> {
     with_remote(args, env, host, false, |found, remote| {
-        crate::push::push(found, remote, filter, args.get("dry-run").is_some()).map(replied)
+        let dry_run = args.get("dry-run").is_some();
+        let recheck = args.get("recheck").is_some();
+        crate::push::push(found, remote, filter, dry_run, recheck).map(replied)
     })
 }
 
@@ -657,7 +659,7 @@ fn cycle(
     filter: &Filter,
     pull_refused: Option<&Failure>,
 ) -> Result<Value> {
-    let pushed = crate::push::push(found, remote, filter, false).map(replied);
+    let pushed = crate::push::push(found, remote, filter, false, false).map(replied);
     let pulled = || {
         crate::pull::pull(found, remote)
             .map(replied)

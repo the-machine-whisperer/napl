@@ -34,13 +34,14 @@ const DISPOSITION_COUNTS: [&str; 7] = [
     "abandoned",
     OTHER,
 ];
-const GAP_TYPES: [&str; 18] = [
+const GAP_TYPES: [&str; 19] = [
     reader::TORN_TAIL,
     reader::CORRUPT_RECORD,
     reader::EMPTY_SEGMENT,
     reader::HOOK_INCOMPLETE,
     reader::UNREADABLE_SEGMENT,
     links::NO_HOOK_GAP,
+    links::HOOKS_MISSING_GAP,
     crate::requires::SKEW_REASON,
     "payload-too-large",
     "malformed-payload",

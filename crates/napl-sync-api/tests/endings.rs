@@ -5,6 +5,8 @@ mod common;
 use common::service::*;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use std::io::{Read as _, Write as _};
+use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Barrier, Mutex};
 use std::time::{Duration, Instant};
@@ -725,7 +727,12 @@ fn crowd(
 
 /// Signs somebody in in a browser and gives its cookie.
 fn browser_of(service: &Service, name: &str) -> String {
-    let link = service.post("/v1/auth/web-links", Some(&service.token(name)), json!({}));
+    browser_by(service, &service.token(name))
+}
+
+/// A browser session made from a sign-in, and so limited as that one is.
+fn browser_by(service: &Service, token: &str) -> String {
+    let link = service.post("/v1/auth/web-links", Some(token), json!({}));
     let link = text(&link.expect(200).json(), "url");
     service.runtime.block_on(async {
         let redeem = reqwest::Client::builder()
@@ -759,24 +766,39 @@ fn browser_leaves(service: &Service, cookie: &str) -> u16 {
 
 /// A29: bob's token fell into other hands. What it made revokes itself, more than
 /// one line holds, while every ending of bob's takes its time, and one of his used
-/// refresh tokens is sent by many at once.
+/// refresh tokens is sent by many at once. Bob was let in by an owner's link, so
+/// his own sign-ins and the tokens made from them are of one org and their lines
+/// are told apart only by what came.
 #[test]
 fn what_others_hold_of_a_person_does_not_hold_off_their_way_out() {
-    let (service, alice, _) = &owner_and_member();
+    let service = &Service::start();
+    service.provision("org-1", "p-a", ALICE);
+    let alice = &service.token(ALICE);
+    let (device, code) = service.device_code();
+    let link = invited(service, alice, "p-a", BOB);
+    assert_eq!(accept(service, &link, &code), 200);
+    let bob = text(&service.poll(&device).expect(200).json(), "accessToken");
     put_member(service, alice, "p-a", BOB, "owner").expect(200);
-    let bob = service.token(BOB);
     let first = mint(service, &bob, "p-a", "owner");
     let made: Vec<String> = (0..70)
         .map(|_| mint(service, &first, "p-a", "reviewer"))
         .collect();
+    let again = || {
+        let (device, code) = service.device_code();
+        let approved = json!({"userCode": code});
+        let path = "/v1/auth/device/approve";
+        service.post(path, Some(&bob), approved).expect(204);
+        service.poll(&device).expect(200).json()
+    };
     let used: Vec<String> = (0..2)
         .map(|_| {
-            let used = text(&service.sign_in(BOB), "refreshToken");
+            let used = text(&again(), "refreshToken");
             refresh(service, &used).expect(200);
             used
         })
         .collect();
-    let browser = browser_of(service, BOB);
+    let stays = text(&again(), "accessToken");
+    let browser = browser_by(service, &bob);
     let ends: [(&str, u16, &(dyn Fn() -> u16 + Sync)); 4] = [
         ("sign-out", 204, &|| sign_out(service, &bob).status),
         ("browser", 200, &|| browser_leaves(service, &browser)),
@@ -813,7 +835,8 @@ fn what_others_hold_of_a_person_does_not_hold_off_their_way_out() {
         refused.load(Ordering::Relaxed) > 0,
         "the crowd never filled its line"
     );
-    assert_eq!(count(service, "select count(*) from chains c join standings s on s.id = c.standing where s.principal = 'bob@example.org'"), 2);
+    assert_eq!(refs(service, &stays, "p-a"), 200);
+    assert_eq!(count(service, "select count(*) from chains c join standings s on s.id = c.standing where s.principal = 'bob@example.org'"), 1);
 }
 
 /// A36: a name is one across the server. Dave, who owns another org, invites
@@ -899,33 +922,42 @@ fn signal(service: &Service, signal: &str, process: i32) {
 }
 
 /// A30: the database's process behind the connection that finds out who asks stops
-/// in the middle of the statement and says nothing more.
+/// in the middle of the statement and says nothing more. The test holds the lock
+/// that the statement waits for until the process is stopped.
 #[test]
 fn a_silent_database_process_does_not_stop_endings() {
     let (service, alice, bob) = &owner_and_member();
+    let (holder, looker) = (&admin(service), &admin(service));
+    said(
+        service,
+        holder,
+        "begin; set local transaction_timeout = '20s'; lock table grants in access exclusive mode",
+    );
     std::thread::scope(|scope| {
-        let locked = scope.spawn(|| {
-            execute(
-                service,
-                "begin; lock table grants in access exclusive mode; select pg_sleep(2); commit",
-            );
+        let caught = scope.spawn(move || {
+            let status = sign_out(service, "nothing").status;
+            (status, Instant::now())
         });
-        std::thread::sleep(Duration::from_millis(300));
-        let sent = Instant::now();
-        let caught = scope.spawn(move || (sign_out(service, "nothing").status, sent.elapsed()));
         let waiting = "select pid from pg_stat_activity where usename = 'napl_sync_service' and wait_event_type = 'Lock'";
-        let process = loop {
-            if let Some(row) = service.admin_rows(waiting).first() {
+        let since = Instant::now();
+        let process: i32 = loop {
+            let found = service.runtime.block_on(looker.query_opt(waiting, &[]));
+            if let Some(row) = found.expect("looks") {
                 break row.get(0);
             }
-            assert!(!locked.is_finished(), "the question never waited");
+            assert!(
+                since.elapsed() < Duration::from_secs(15),
+                "the question never waited"
+            );
+            std::thread::sleep(Duration::from_millis(10));
         };
         signal(service, "-STOP", process);
-        locked.join().expect("the lock is let go of");
+        let stopped = Instant::now();
+        said(service, holder, "commit");
         assert_eq!(sign_out(service, bob).status, 204);
-        assert!(sent.elapsed() < Duration::from_secs(6));
-        let (status, took) = caught.join().expect("the one caught");
-        assert!(status == 401 && took < Duration::from_secs(6));
+        assert!(stopped.elapsed() < Duration::from_secs(6));
+        let (status, answered) = caught.join().expect("the one caught");
+        assert!(status == 401 && answered.duration_since(stopped) < Duration::from_secs(6));
         let since = Instant::now();
         assert_eq!(remove(service, alice, "p-a", BOB).status, 204);
         assert!(since.elapsed() < Duration::from_secs(3));
@@ -1065,6 +1097,210 @@ fn a_crowd_does_not_take_the_connections_of_an_ending() {
         assert_eq!(refs(service, ended, "p-a"), status);
     }
     assert_eq!(home(), 401);
+}
+
+fn minted_with(service: &Service, token: &str, role: &str) -> Reply {
+    service.post("/v1/p/p-a/tokens", Some(token), json!({"role": role}))
+}
+
+/// W16 M2: revoking a token ends every token made with it, and with those, by two
+/// rows. A sibling stays, and what has expired ends nothing of what it made.
+#[test]
+fn revoking_a_token_ends_what_was_made_with_it() {
+    let (service, alice, _) = &owner_and_member();
+    let first = &mint(service, alice, "p-a", "owner");
+    let second = &mint(service, first, "p-a", "owner");
+    let third = &mint(service, second, "p-a", "owner");
+    let sibling = &mint(service, alice, "p-a", "owner");
+    let of_sibling = &mint(service, sibling, "p-a", "owner");
+    let expired = format!(
+        "update grants set expires_at = now() where hash = '{}'",
+        napl_sync_api::envelope::sha256_hex(sibling.as_bytes())
+    );
+    execute(service, &expired);
+    assert!(operator(&service.infra, &["gc"]).0);
+    assert_eq!(refs(service, of_sibling, "p-a"), 200);
+    let rows = || {
+        let sql = "select (select count(*) from grants) + (select count(*) from grant_branches)";
+        count(service, sql)
+    };
+    let before = rows();
+    assert_eq!(sign_out(service, first).status, 204);
+    assert_eq!(before - rows(), 2);
+    for ended in [first, second, third] {
+        assert_eq!(refs(service, ended, "p-a"), 401);
+        assert_eq!(minted_with(service, ended, "ci").status, 401);
+    }
+    assert_eq!(refs(service, of_sibling, "p-a"), 200);
+    assert_eq!(minted_with(service, of_sibling, "ci").status, 200);
+    assert!(operator(&service.infra, &["gc"]).0);
+    let branches_of_nothing = "select count(*) from grant_branches b where not exists \
+         (select 1 from grants g where g.branch = b.id or b.id = any(g.lineage))";
+    assert_eq!(count(service, branches_of_nothing), 0);
+    let dead = "select count(*) from grants g where cardinality(g.lineage) <> \
+         (select count(*) from grant_branches b where b.id = any(g.lineage))";
+    assert_eq!(count(service, dead), 0);
+    assert_eq!(refs(service, of_sibling, "p-a"), 200);
+}
+
+/// W16 M2: a token made beside the revocation of the one it is made with, or of
+/// one before that, is born ended.
+#[test]
+fn a_token_made_beside_a_revocation_is_born_ended() {
+    let (service, alice, _) = &owner_and_member();
+    for round in 0..5 {
+        let first = &mint(service, alice, "p-a", "owner");
+        let made = &Mutex::new(Vec::new());
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(move || {
+                    let mut with = first.clone();
+                    for _ in 0..6 {
+                        let reply = minted_with(service, &with, "owner");
+                        if reply.status != 200 {
+                            assert_eq!(reply.status, 401, "{}", reply.text());
+                            break;
+                        }
+                        with = text(&reply.json(), "token");
+                        made.lock().expect("made").push(with.clone());
+                    }
+                });
+            }
+            std::thread::sleep(Duration::from_millis(20 * round));
+            assert_eq!(sign_out(service, first).status, 204);
+        });
+        for token in made.lock().expect("made").iter() {
+            assert_eq!(refs(service, token, "p-a"), 401);
+        }
+    }
+}
+
+#[test]
+fn a_row_of_tokens_made_with_one_another_is_at_most_a_hundred_long() {
+    let (service, alice, _) = &owner_and_member();
+    let mut last = mint(service, alice, "p-a", "owner");
+    for _ in 1..100 {
+        last = mint(service, &last, "p-a", "owner");
+    }
+    minted_with(service, &last, "ci").refused(413, "resource-limit");
+    assert_eq!(refs(service, &last, "p-a"), 200);
+}
+
+/// A connection of the test's own, so that what it holds lasts until it lets go.
+fn admin(service: &Service) -> tokio_postgres::Client {
+    service.runtime.block_on(async {
+        let (client, connection) =
+            tokio_postgres::connect(&service.infra.admin_url(), tokio_postgres::NoTls)
+                .await
+                .expect("admin");
+        tokio::spawn(connection);
+        client
+    })
+}
+
+fn said(service: &Service, client: &tokio_postgres::Client, sql: &str) {
+    let done = service.runtime.block_on(client.batch_execute(sql));
+    done.expect("runs");
+}
+
+/// A test process may open only some files as it ships.
+fn more_files(many: libc::rlim_t) {
+    let mut bounds = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    unsafe {
+        assert_eq!(libc::getrlimit(libc::RLIMIT_NOFILE, &mut bounds), 0);
+        bounds.rlim_cur = bounds.rlim_cur.max(bounds.rlim_max.min(many));
+        assert_eq!(libc::setrlimit(libc::RLIMIT_NOFILE, &bounds), 0);
+    }
+}
+
+/// Connections that begin a request and say no more, the oldest first.
+fn half_heads(service: &Service, many: usize) -> Vec<TcpStream> {
+    let address = service.base.trim_start_matches("http://");
+    (0..many)
+        .map(|_| {
+            let mut stream = TcpStream::connect(address).expect("connects");
+            let sent = stream.write_all(b"GET /healthz HTTP/1.1\r\nhost: x\r\n");
+            sent.expect("sends");
+            stream
+        })
+        .collect()
+}
+
+/// W16 M1: who waits for an ending keeps only so many of the server's places. Of
+/// 150 removals that wait in one org at most 64 are not closed for a new
+/// connection when the server is full (those that have their turn), and everybody
+/// else's requests find a place.
+#[test]
+fn who_waits_for_an_ending_keeps_only_so_many_places() {
+    more_files(8192);
+    let (service, alice, _) = &owner_and_member();
+    service.provision("org-9", "p-m", DAVE);
+    let dave = &service.token(DAVE);
+    put_member(service, dave, "p-m", CAROL, "owner").expect(200);
+    let carol = &service.token(CAROL);
+    let token = &mint(service, dave, "p-m", "owner");
+    let http = &reqwest::Client::builder()
+        .pool_max_idle_per_host(0)
+        .build()
+        .expect("a client");
+    let ask = |method: reqwest::Method, path: String, token: &str| -> u16 {
+        service.runtime.block_on(async {
+            let request = http.request(method, format!("{}{path}", service.base));
+            let answer = request.bearer_auth(token).send().await;
+            answer.map_or(0, |answer| answer.status().as_u16())
+        })
+    };
+    let holder = &admin(service);
+    said(
+        service,
+        holder,
+        &format!("begin; select pg_advisory_xact_lock(8, {})", number("p-m")),
+    );
+    let (answers, answered) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        for by in [dave, carol, token] {
+            for turn in 0..51 {
+                let (answers, ask) = (answers.clone(), &ask);
+                scope.spawn(move || {
+                    let path = format!("/v1/p/p-m/members/no{turn}@example.org");
+                    let _ = answers.send(ask(reqwest::Method::DELETE, path, by));
+                });
+            }
+        }
+        drop(answers);
+        for _ in 0..3 {
+            let refused = answered.recv_timeout(Duration::from_secs(10));
+            assert_eq!(refused, Ok(503), "a line holds 50");
+        }
+        let mut silent = half_heads(service, 4600);
+        let first = &mut silent[0];
+        first
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .expect("a timeout");
+        let closed = first.read(&mut [0]);
+        assert!(
+            !matches!(&closed, Err(error) if error.kind() == std::io::ErrorKind::WouldBlock),
+            "the server never was full"
+        );
+        for (method, path, wanted) in [
+            (reqwest::Method::GET, "/v1/p/p-a/refs".to_string(), 200),
+            (
+                reqwest::Method::DELETE,
+                format!("/v1/p/p-a/members/{BOB}"),
+                204,
+            ),
+        ] {
+            let from = Instant::now();
+            assert_eq!(ask(method, path.clone(), alice), wanted, "{path}");
+            assert!(from.elapsed() < Duration::from_secs(3), "{path}");
+        }
+        said(service, holder, "commit");
+        let kept = answered.iter().filter(|status| *status != 0).count();
+        assert!((1..=64).contains(&kept), "{kept} kept their places");
+    });
 }
 
 /// A28: what was prepared to be committed later has a lock and no process.

@@ -29,7 +29,8 @@ explained. Do not reimplement their types or logic.
 zlib streams in them, `spec_gate.rs` holds the spec comparison that
 `precommit` and `spec-sync` share, and `outside.rs` the changed files that
 lie outside every module, which `precommit` and the ci module report.
-`adopt.rs` belongs to the adopt module.
+`hooks_gone.rs` holds the check that `precommit` makes on the harness
+configuration. `adopt.rs` belongs to the adopt module.
 
 ## Registration
 
@@ -559,6 +560,44 @@ turn), is a change the capture missed, so `precommit` records an
 A hand edit between turns of a session causes it too, so `napl status` shows it and
 nothing counts it against capture. A session lasts from its first event to
 its `session-end`, or ten minutes past its last event.
+
+It then records a second signal that never refuses either and never changes
+the exit code: a harness whose hooks napl set up, or could have, and whose
+prompt hook is gone. The workspace is set up for `claude-code`, `codex`,
+`cursor` or `copilot` when the project configuration of that harness names
+napl's MCP server (its own `mcp_file`, so `.mcp.json` does not speak for
+Copilot) or keeps at least one of napl's hooks, or when one of the newest
+256 segments of the event store holds a hook event of that harness. The
+prompt hook counts as registered when it is in the project or local hook
+files as `doctor` reads them, in `.codex/config.toml` for Codex, in the
+user's configuration (`~/.claude/settings.json`, `~/.codex/hooks.json`,
+`~/.codex/config.toml`, `~/.cursor/hooks.json`, `~/.copilot/hooks/*.json`),
+in the managed files `/etc/claude-code/managed-settings.json`,
+`/Library/Application Support/ClaudeCode/managed-settings.json` and
+`/etc/codex/requirements.toml`, or, for Claude Code, when a napl plugin is
+enabled. A user configuration moved by `CLAUDE_CONFIG_DIR` or `CODEX_HOME`
+is not read. `disableAllHooks` and a hook the harness does not trust leave
+the hook registered, so this check says nothing about them.
+
+Where the workspace is set up and the prompt hook is registered nowhere,
+`precommit` records one `hooks-missing` capture gap naming the harness, the
+hook and the command, and leaves a marker `hooks-missing-<harness>` in the
+workspace's data directory. While the marker stands nothing more is
+recorded. `precommit` removes it when it finds the hook registered. It also
+records again where a prompt of that harness was captured after the marker
+and a hook file of the harness changed after that prompt, which is hooks
+that came back and went again between two commits. Where a configuration
+file of a harness cannot be read, nothing is recorded for it, and
+`precommit` says so on standard error if the workspace is set up for the
+harness or the file is the project's. A workspace never set up for a harness
+records nothing. The check reads a fixed set of configuration files and at
+most 256 segments.
+
+::: test
+name: "a harness whose hooks were removed leaves a gap at the next commit"
+given: { installed: [claude_code, codex], removed: prompt_hook, tool_calls: none }
+expect: { exit: unchanged, gaps: 1, again_after_restore_and_removal: 2 }
+:::
 
 ## napl postcommit
 

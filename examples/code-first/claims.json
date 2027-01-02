@@ -1,0 +1,4 @@
+[
+  {"sentence": {"promptLines": [9, 9]}, "path": "pricing/cart.py", "lines": [1, 2]},
+  {"sentence": {"promptLines": [13, 13]}, "path": "pricing/cart.py", "lines": [5, 6]}
+]

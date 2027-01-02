@@ -455,21 +455,25 @@ unverified: it says who the machine claims to be.
 
 ## Limits
 
-Drafts follow the policy's `localRetentionDays`, 90 when it holds none or
-does not read, as the hook module's retention answers it: `session-start` and
-`session-end` remove the draft and status of a proposal that nothing has
-written for that long by the file's modification time, unless a ref file
-publishes the proposal. A local decision is not a draft, and it is kept for
-the longer of that and 90 days. A draft that is not landed,
-rejected or superseded is removed only after a `draft-expired` capture gap
-names its id and module, and when the gaps cannot be written nothing is
-removed. `expiring` names the drafts 14 days or less from that. The hook
-passes the time in; this module reads no clock of its own.
+Drafts follow the days the hook module's retention answers for the
+workspace, the policy's `localRetentionDays` where it names one:
+`session-start` and `session-end` remove the draft and status of a
+proposal that nothing has written for that long by the file's modification
+time, unless a ref file publishes the proposal. A local decision is not a
+draft, and it is kept for the longer of that and 90 days. A draft that is
+not landed, rejected or superseded is removed only after a `draft-expired`
+capture gap names its id and module, and when the gaps cannot be written
+nothing is removed. `expiring` names the drafts 14 days or less from that.
+The hook passes the time in; this module reads no clock of its own.
 
-Drafts outlive their checkout: `waiting_in` lists the drafts of a workspace
-directory that are not landed, rejected or superseded, and `adopt` moves
-them, their statuses and every local decision into another, never over a
-file already there. Storing a draft registers the checkout, as the hook
-module describes. The rationale in a draft is the
-text the amendment server scrubbed before drafting it. An approval on a
-module whose prompt file is gone reads `conflict`.
+Drafts outlive their checkout: `waiting_in` lists the drafts of a
+workspace directory that are not landed, rejected or superseded, and
+`adopt` moves them, their statuses and every local decision into another,
+never over a file already there. It is handed the days of the record of
+the directory it moves from, and before it moves a file it has retention
+note them for the new directory, so a draft or decision taken over is
+never removed sooner than the directory it came from would have removed
+it; such a note also counts in `expiring` and in the sweep here. Storing a
+draft registers the checkout, as the hook module describes. The rationale
+in a draft is the text the amendment server scrubbed before drafting it.
+An approval on a module whose prompt file is gone reads `conflict`.

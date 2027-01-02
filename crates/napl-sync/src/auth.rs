@@ -5,7 +5,7 @@ use hyper::Method;
 use serde_json::{json, Value};
 
 use crate::credentials::{Credential, CredentialStore};
-use crate::http::{json_payload, Answer, Http, Payload, Tried};
+use crate::http::{json_payload, Answer, Http, Payload, Tried, REQUEST_TIMEOUT};
 use crate::objects::sha256_hex;
 use crate::outcome::{
     unauthenticated, unavailable, Failure, Result, EXIT_REFUSED, EXIT_UNAUTHENTICATED,
@@ -212,7 +212,16 @@ impl Session<'_> {
         self.ended.get()
     }
 
-    fn refresh(&self, stale: &str) -> Result<()> {
+    pub(crate) fn token(&self) -> String {
+        self.credential.borrow().access.clone()
+    }
+
+    pub(crate) fn refused_again(&self) -> Failure {
+        self.ended.set(true);
+        unauthenticated("the server refused a freshly refreshed token")
+    }
+
+    pub(crate) fn refresh(&self, stale: &str) -> Result<()> {
         let Source::Login(store, id) = &self.source else {
             return Err(unauthenticated(
                 "the server refused the token in NAPL_SYNC_TOKEN",
@@ -275,22 +284,32 @@ impl Session<'_> {
         path: &str,
         payload: Option<&Payload>,
     ) -> Result<Tried<Answer>> {
+        self.send_once_within(method, path, payload, REQUEST_TIMEOUT)
+    }
+
+    pub(crate) fn send_once_within(
+        &self,
+        method: Method,
+        path: &str,
+        payload: Option<&Payload>,
+        limit: Duration,
+    ) -> Result<Tried<Answer>> {
         let url = format!("{}{path}", self.server);
-        let token = self.credential.borrow().access.clone();
-        let tried = self
-            .http
-            .send_once(method.clone(), &url, Some(&token), payload)?;
+        let send = |method: Method| {
+            let token = self.token();
+            let tried = self
+                .http
+                .send_once_within(method, &url, Some(&token), payload, limit);
+            tried.map(|tried| (token, tried))
+        };
+        let (token, tried) = send(method.clone())?;
         if !matches!(&tried, Tried::Done(answer) if answer.status == 401) {
             return Ok(tried);
         }
         self.refresh(&token)?;
-        let token = self.credential.borrow().access.clone();
-        let tried = self.http.send_once(method, &url, Some(&token), payload)?;
+        let (_, tried) = send(method)?;
         if matches!(&tried, Tried::Done(answer) if answer.status == 401) {
-            self.ended.set(true);
-            return Err(unauthenticated(
-                "the server refused a freshly refreshed token",
-            ));
+            return Err(self.refused_again());
         }
         Ok(tried)
     }

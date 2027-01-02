@@ -248,7 +248,7 @@ fn policy(reader: &mut Reader<'_, '_>, workspace: &Workspace, held: &mut Held) -
     Ok(())
 }
 
-fn rank(kind: ObjectKind) -> u8 {
+pub(crate) fn rank(kind: ObjectKind) -> u8 {
     match kind {
         ObjectKind::Blob => 0,
         ObjectKind::Decision => 1,
@@ -338,7 +338,7 @@ fn pullable(path: &str) -> bool {
     })
 }
 
-fn edges_of(object: &Object) -> Result<Vec<String>> {
+pub(crate) fn edges_of(object: &Object) -> Result<Vec<String>> {
     Ok(match object.kind {
         ObjectKind::Provenance => {
             let value = object.value()?;

@@ -348,9 +348,19 @@ pub fn blob(text: &str) -> Obj {
     )
 }
 
+/// A block index of one atom, told apart by its label.
+pub fn block_index(label: &str) -> Obj {
+    let content = napl_sync_api::envelope::sha256_hex(label.as_bytes());
+    frame(
+        ObjectKind::BlockIndex,
+        &json!({"segVersion": 1, "subSpans": [], "atoms": [{"atomIndex": 0, "contentHash": content,
+            "byteStart": 0, "byteEnd": 0, "lineStart": 1, "lineEnd": 1}]}),
+    )
+}
+
 pub fn gen_snapshot(label: &str, parents: &[&str]) -> (Vec<Obj>, Obj) {
     let prompt = blob(&format!("prompt {label}"));
-    let index = frame(ObjectKind::BlockIndex, &json!({"atoms": [], "tag": label}));
+    let index = block_index(label);
     let state = frame(
         ObjectKind::ModuleState,
         &json!({"promptBlob": prompt.0, "blockIndex": index.0, "targets": {}}),
@@ -480,6 +490,8 @@ pub struct Closure {
     pub code: BTreeSet<String>,
 }
 
+/// What a right client would upload of a workspace's store: `code` names the
+/// generated files, which are not among the `objects`.
 pub fn closure_of(workspace: &Path) -> Closure {
     let store = napl::disk::open(workspace);
     let mut objects = Vec::new();
@@ -511,6 +523,7 @@ pub fn closure_of(workspace: &Path) -> Closure {
         }
         objects.push((name, bytes));
     }
+    objects.retain(|(name, _)| !code.contains(name));
     Closure {
         objects,
         decisions,

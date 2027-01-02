@@ -217,6 +217,22 @@ impl Workspace {
         write_atomic(&self.napl().join(SYNC_STATE_FILE), &canonical_json(&body))
     }
 
+    pub fn verified(&self) -> BTreeMap<String, BTreeSet<String>> {
+        serde_json::from_value(self.sync_state()["verified"].clone()).unwrap_or_default()
+    }
+
+    pub fn write_verified(&self, remote: &str, names: BTreeSet<String>) -> Result<()> {
+        self.ignore_local_state()?;
+        let mut body = self.sync_state();
+        if !body.is_object() {
+            body = json!({"v": 1});
+        }
+        let mut verified = self.verified();
+        verified.insert(remote.to_string(), names);
+        body["verified"] = json!(verified);
+        write_atomic(&self.napl().join(SYNC_STATE_FILE), &canonical_json(&body))
+    }
+
     pub fn own_decisions(&self) -> BTreeSet<String> {
         let Some(entries) = self
             .data
@@ -250,6 +266,10 @@ impl Workspace {
         let attested = self.attested();
         if !attested.is_empty() {
             body["attested"] = json!(attested);
+        }
+        let verified = self.verified();
+        if !verified.is_empty() {
+            body["verified"] = json!(verified);
         }
         write_atomic(&self.napl().join(SYNC_STATE_FILE), &canonical_json(&body))
     }

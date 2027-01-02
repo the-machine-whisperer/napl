@@ -64,6 +64,7 @@
       "hook-incomplete": 0,
       "unreadable-segment": 0,
       "no-hook-events": 0,
+      "hooks-missing": 0,
       "version-skew": 0,
       "payload-too-large": 0,
       "malformed-payload": 1,
