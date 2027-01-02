@@ -10,7 +10,7 @@ use crate::hold::{self, Access, Hold, DEFAULT_QUOTA_BYTES};
 use crate::listener::Peer;
 use crate::locks;
 use crate::merge::MergeQueue;
-use crate::query::QueryConfig;
+use crate::query::{QueryConfig, QuerySlots};
 use crate::refname::{parse_ref, RefKind};
 use crate::rescan::{blocking_rules, refuse_secrets};
 use crate::s3::{ObjectStore, Stored};
@@ -51,7 +51,6 @@ const NEVER_SENT: [&str; 5] = [
     "draft-not-syncable",
     "secret-detected",
 ];
-const QUERY_SLOTS: usize = 4;
 /// How many requests of connections that crowd a full server are answered at
 /// once. Each of thousands otherwise has one under way, and everybody else's
 /// request waits behind all of them at every step.
@@ -73,7 +72,7 @@ pub struct App {
     pub store: ObjectStore,
     pub settings: Settings,
     pub merges: MergeQueue,
-    pub query_slots: Semaphore,
+    pub query_slots: QuerySlots,
     crowding: Semaphore,
     outliving: Arc<Semaphore>,
     pub(crate) endings: Endings,
@@ -92,7 +91,7 @@ impl App {
             store,
             settings,
             merges,
-            query_slots: Semaphore::new(QUERY_SLOTS),
+            query_slots: QuerySlots::default(),
             crowding: Semaphore::new(CROWDING_AT_ONCE),
             outliving: Arc::new(Semaphore::new(OUTLIVING)),
             endings,

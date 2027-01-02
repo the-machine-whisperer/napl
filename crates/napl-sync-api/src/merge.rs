@@ -18,6 +18,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
 use std::ops::DerefMut;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::time::MissedTickBehavior;
@@ -37,6 +38,9 @@ const LONGEST_DOUBLING: u32 = 5;
 const CLAIM_SILENCE: Duration = Duration::from_secs(10);
 /// How often the maker of a preview says something on its claim.
 const CLAIM_BEAT: Duration = Duration::from_secs(2);
+/// How long one preview may take. One server makes them one after another, so
+/// this is how long one project can keep the others waiting.
+const PREVIEW_TIME: Duration = Duration::from_secs(30);
 /// Which projects are owed a preview. It is read past row-level security,
 /// through a policy that lets one read this table and nothing else.
 pub const OWED_SQL: &str = "select org, project from owed_previews";
@@ -118,6 +122,7 @@ async fn work(db: Db, store: ObjectStore, mut incoming: mpsc::UnboundedReceiver<
     looks.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut failed: BTreeMap<Job, Failed> = BTreeMap::new();
     let mut due: BTreeSet<Job> = BTreeSet::new();
+    let mut abandoned: BTreeMap<String, Arc<()>> = BTreeMap::new();
     loop {
         tokio::select! {
             job = incoming.recv() => match job {
@@ -135,12 +140,22 @@ async fn work(db: Db, store: ObjectStore, mut incoming: mpsc::UnboundedReceiver<
             due.insert(job);
         }
         for job in std::mem::take(&mut due) {
+            abandoned.retain(|_, running| Arc::strong_count(running) > 1);
+            if abandoned.contains_key(&job.org) {
+                continue;
+            }
+            let running = Arc::new(());
             let worker = Worker {
                 db: &db,
                 store: &store,
                 job: &job,
+                running: &running,
             };
-            match worker.claimed().await {
+            let made = worker.claimed().await;
+            if Arc::strong_count(&running) > 1 {
+                abandoned.insert(job.org.clone(), running);
+            }
+            match made {
                 Ok(Made::Done) => {
                     failed.remove(&job);
                 }
@@ -213,16 +228,6 @@ async fn still_claimed(claim: &Transaction<'_>) -> Result<(), SyncError> {
     Ok(())
 }
 
-/// Runs what may keep a processor long away from the runtime, so that the claim
-/// goes on being spoken for meanwhile, and a panic there fails one preview only.
-async fn apart<T: Send + 'static>(
-    work: impl FnOnce() -> T + Send + 'static,
-) -> Result<T, SyncError> {
-    tokio::task::spawn_blocking(work)
-        .await
-        .map_err(|error| unavailable(format!("merge preview: {error}")))
-}
-
 async fn silence_limit(tx: &Transaction<'_>) -> Result<(), SyncError> {
     let limit = CLAIM_SILENCE.as_millis().to_string();
     set(tx, "idle_in_transaction_session_timeout", &limit).await
@@ -232,6 +237,9 @@ struct Worker<'a> {
     db: &'a Db,
     store: &'a ObjectStore,
     job: &'a Job,
+    /// Held by whatever of this preview runs away from the runtime, which a
+    /// preview that is given up cannot stop.
+    running: &'a Arc<()>,
 }
 
 #[derive(Default)]
@@ -246,6 +254,22 @@ fn unreadable(detail: impl std::fmt::Display) -> SyncError {
 }
 
 impl Worker<'_> {
+    /// Runs what may keep a processor long away from the runtime, so that the
+    /// claim goes on being spoken for meanwhile, the preview's time can end, and
+    /// a panic there fails one preview only.
+    async fn apart<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, SyncError> {
+        let running = self.running.clone();
+        tokio::task::spawn_blocking(move || {
+            let _running = running;
+            work()
+        })
+        .await
+        .map_err(|error| unavailable(format!("merge preview: {error}")))
+    }
+
     async fn graph(&self) -> Result<Graph, SyncError> {
         let mut conn = self.db.conn().await?;
         let tx = scoped(&mut conn, &self.job.org).await?;
@@ -288,16 +312,25 @@ impl Worker<'_> {
     /// Makes the preview under the claim and takes the row away with the claim,
     /// unless a later move has come to it meanwhile. Who does not get the claim
     /// leaves the project to who has it: the row stays for whatever that one
-    /// does not cover.
+    /// does not cover. A preview that takes longer than its time is given up
+    /// and its row goes too, so only the next push owes another.
     async fn claimed(&self) -> Result<Made, SyncError> {
         let mut conn = self.db.conn().await?;
         let claim = scoped(&mut conn, &self.job.org).await?;
         if !self.take(&claim).await? {
             return Ok(Made::Done);
         }
-        let Some(version) = beating(&claim, self.preview(&claim)).await? else {
+        let Some((version, refs)) = self.owed_refs().await? else {
             return Ok(Made::Done);
         };
+        let preview = tokio::time::timeout(PREVIEW_TIME, self.preview(&claim, &refs));
+        match beating(&claim, preview).await {
+            Ok(made) => made?,
+            Err(_) => eprintln!(
+                "a merge preview took longer than {} seconds and is given up",
+                PREVIEW_TIME.as_secs()
+            ),
+        }
         let settled = claim
             .execute(
                 "delete from owed_previews where project = $1 and version = $2",
@@ -432,7 +465,7 @@ impl Worker<'_> {
         ) else {
             return Ok(Vec::new());
         };
-        apart(move || {
+        self.apart(move || {
             merge_modules(&base, &ours, &theirs)
                 .conflicts()
                 .iter()
@@ -472,7 +505,8 @@ impl Worker<'_> {
             return Ok(vec![json!({"level": "module", "module": module})]);
         };
         let (module, ops) = (module.to_string(), ops.clone());
-        apart(move || op_conflicts(&module, &before, &after, &ops)).await
+        self.apart(move || op_conflicts(&module, &before, &after, &ops))
+            .await
     }
 
     async fn writable(&self) -> Result<(), SyncError> {
@@ -482,18 +516,18 @@ impl Worker<'_> {
         tx.commit().await.map_err(db_err)
     }
 
-    /// Writes what the project's conflicts are now and answers the version that
-    /// covers, or nothing when none is owed.
-    async fn preview(&self, claim: &Transaction<'_>) -> Result<Option<i64>, SyncError> {
-        let Some((version, refs)) = self.owed_refs().await? else {
-            return Ok(None);
-        };
+    /// Writes what the project's conflicts are now, as its refs show them.
+    async fn preview(
+        &self,
+        claim: &Transaction<'_>,
+        refs: &BTreeMap<String, String>,
+    ) -> Result<(), SyncError> {
         self.writable().await?;
         let graph = self.graph().await?;
         let target = TARGETS.iter().find_map(|name| refs.get_key_value(*name));
         let mut wanted: BTreeMap<String, Vec<u8>> = BTreeMap::new();
         if let Some((target_name, target_value)) = target {
-            for (name, value) in &refs {
+            for (name, value) in refs {
                 let conflicts = if name.starts_with("branches/") && name != target_name {
                     self.branch_conflicts(&graph, target_value, value).await?
                 } else if name.starts_with("proposals/") {
@@ -530,7 +564,7 @@ impl Worker<'_> {
             still_claimed(claim).await?;
             locks::insist(|| self.move_ref(name, None)).await?;
         }
-        Ok(Some(version))
+        Ok(())
     }
 
     /// Puts the bytes of a report and then the row that counts them, as an

@@ -76,6 +76,12 @@ fn preformatted(lines: &[&str]) -> String {
 }
 
 pub fn render(text: &str) -> String {
+    blocks(text, false)
+}
+
+/// A docs fence holds no further docs fence, as `napl` has it, so a prompt
+/// cannot make this call itself until the stack is spent.
+fn blocks(text: &str, within_docs: bool) -> String {
     let lines: Vec<&str> = text.lines().collect();
     let mut out = String::new();
     let mut open = Open::default();
@@ -97,10 +103,10 @@ pub fn render(text: &str) -> String {
             open.flush(&mut out);
             let (body, next) = fenced(&lines, index, ":::");
             index = next;
-            if name.starts_with("docs") {
+            if name.starts_with("docs") && !within_docs {
                 out.push_str(&format!(
                     "<div class=\"docs\">{}</div>",
-                    render(&body.join("\n"))
+                    blocks(&body.join("\n"), true)
                 ));
             } else {
                 out.push_str(&format!(

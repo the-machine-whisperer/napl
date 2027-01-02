@@ -25,6 +25,7 @@ struct Rules {
     held: Vec<&'static str>,
     refused: Vec<&'static str>,
     slowed: Duration,
+    slow_paths: Option<(&'static str, Duration)>,
     waiting: Vec<String>,
     seen: Vec<String>,
 }
@@ -53,8 +54,9 @@ fn pass(rules: &Shared, method: &str, path: &str) -> bool {
         }
         now.waiting.retain(|one| one != &request);
     }
-    let slowed = match method {
-        "GET" => now.slowed,
+    let slowed = match (method, now.slow_paths) {
+        ("GET", Some((part, by))) if path.contains(part) => by,
+        ("GET", _) => now.slowed,
         _ => Duration::ZERO,
     };
     drop(now);
@@ -131,6 +133,7 @@ impl Bucket {
         self.set(|rules| {
             rules.held.clear();
             rules.refused.clear();
+            rules.slow_paths = None;
         });
     }
 
@@ -230,6 +233,7 @@ impl Server {
 /// A project whose feature branch differs from its main branch in one sentence,
 /// with two commits of the feature branch to go between.
 struct Project {
+    id: &'static str,
     token: String,
     base: String,
     features: [String; 2],
@@ -249,7 +253,7 @@ fn edit(workspace: &std::path::Path, scratch: &Scratch, greeting: &str, code: u8
     head_of(workspace)
 }
 
-fn diverged(service: &Service, token: String, project: &str) -> Project {
+fn diverged(service: &Service, token: String, project: &'static str) -> Project {
     let scratch = Scratch::new("previews");
     let workspace = greeting_workspace(&scratch);
     let base = head_of(&workspace);
@@ -274,6 +278,7 @@ fn diverged(service: &Service, token: String, project: &str) -> Project {
     .expect(200);
     advance(service, project, &token, FEATURE, &fork, None).expect(200);
     Project {
+        id: project,
         token,
         base,
         features: [first, second],
@@ -293,13 +298,13 @@ impl Project {
         let from = self.head().to_string();
         self.at = 1 - self.at;
         let body = json!({"expected": from, "next": self.head(), "closure": [], "reset": true});
-        service.cas("p-a", &self.token, FEATURE, body).expect(200);
+        service.cas(self.id, &self.token, FEATURE, body).expect(200);
     }
 }
 
-fn refs(service: &Service, token: &str) -> Vec<(String, String)> {
+fn refs_of(service: &Service, token: &str, project: &str) -> Vec<(String, String)> {
     let listed = service
-        .get("/v1/p/p-a/refs", Some(token))
+        .get(&format!("/v1/p/{project}/refs"), Some(token))
         .expect(200)
         .json();
     listed["refs"]
@@ -317,12 +322,16 @@ fn refs(service: &Service, token: &str) -> Vec<(String, String)> {
 
 /// The report on a source ref, if it has one.
 fn report(service: &Service, token: &str, source: &str) -> Option<Value> {
+    report_of(service, token, "p-a", source)
+}
+
+fn report_of(service: &Service, token: &str, project: &str, source: &str) -> Option<Value> {
     let wanted = conflict_ref(source);
-    let (_, name) = refs(service, token)
+    let (_, name) = refs_of(service, token, project)
         .into_iter()
         .find(|(name, _)| *name == wanted)?;
     let bytes = service
-        .get(&format!("/v1/p/p-a/objects/{name}"), Some(token))
+        .get(&format!("/v1/p/{project}/objects/{name}"), Some(token))
         .expect(200)
         .bytes
         .clone();
@@ -334,8 +343,19 @@ fn report(service: &Service, token: &str, source: &str) -> Option<Value> {
 /// Waits until the report on the feature branch is about its present head.
 #[track_caller]
 fn previewed(service: &Service, project: &Project, since: Instant, server: &Server) {
+    previewed_within(service, project, since, AFTER_A_START, server);
+}
+
+#[track_caller]
+fn previewed_within(
+    service: &Service,
+    project: &Project,
+    since: Instant,
+    within: Duration,
+    server: &Server,
+) {
     loop {
-        let found = report(service, &project.token, FEATURE);
+        let found = report_of(service, &project.token, project.id, FEATURE);
         if found
             .as_ref()
             .is_some_and(|report| report["sourceValue"] == project.head())
@@ -343,7 +363,7 @@ fn previewed(service: &Service, project: &Project, since: Instant, server: &Serv
             return;
         }
         assert!(
-            since.elapsed() < AFTER_A_START,
+            since.elapsed() < within,
             "no preview of {} after {:?}: {found:?}\n{}",
             project.head(),
             since.elapsed(),
@@ -918,6 +938,98 @@ fn a_proposal_conflicts_when_the_anchor_it_edits_is_gone_for_napl() {
         );
     }
     assert_eq!(found("pr-3"), None);
+}
+
+/// A proposal on a section of a prompt of thousands of headings, whose main
+/// branch has moved since it was made, so that its preview reads both texts.
+fn proposes_on_a_large_prompt(service: &Service, project: &str, owner: &str) {
+    let token = service.token(owner);
+    let scratch = Scratch::new("large");
+    let workspace = scratch.0.join("ws");
+    std::fs::create_dir_all(workspace.join(".napl")).expect("a workspace");
+    let write = |first: &str, code: u8| {
+        let rest: String = (1..8000).map(|n| format!("## h{n}\na\n")).collect();
+        write_prompt(&workspace, "base", &[], &format!("## h0\n{first}\n{rest}"));
+        let code = format!("pub fn greet() -> u8 {{ {code} }}\n");
+        land(&workspace, &scratch.0, "base", &code);
+        head_of(&workspace)
+    };
+    let base = write("a", 1);
+    service.upload(project, &token, &closure_of(&workspace).objects);
+    let body = json!({"expected": null, "next": base, "closure": [base]});
+    service
+        .cas(project, &token, "branches/main", body)
+        .expect(200);
+    write("b", 2);
+    advance(
+        service,
+        project,
+        &token,
+        "branches/main",
+        &workspace,
+        Some(&base),
+    )
+    .expect(200);
+    let proposal = frame(
+        ObjectKind::Proposal,
+        &json!({"v": 1, "base": base, "module": "base", "disposition": "amended", "rationale": "x",
+            "ops": [{"op": "add-sentence", "section": "h5", "text": "More."}],
+            "attribution": [], "promptRefs": []}),
+    );
+    let approval = decision(&proposal.0, "approved", owner);
+    service.upload(project, &token, std::slice::from_ref(&approval));
+    service.upload(project, &token, std::slice::from_ref(&proposal));
+    let body = json!({"expected": null, "next": proposal.0, "closure": [proposal.0], "decisions": [approval.0]});
+    service
+        .cas(project, &token, "proposals/pr-1", body)
+        .expect(200);
+}
+
+/// M18. One prompt with thousands of headings keeps no other project waiting.
+#[test]
+fn a_prompt_of_thousands_of_headings_keeps_no_other_project_waiting() {
+    let (service, _bucket, server, mut other) = ready();
+    service.provision("org-0", "p-l", DAVE);
+    proposes_on_a_large_prompt(&service, "p-l", DAVE);
+    std::thread::sleep(Duration::from_millis(500));
+    other.push(&service);
+    let since = Instant::now();
+    previewed(&service, &other, since, &server);
+    println!(
+        "the other project was previewed after {:?}",
+        since.elapsed()
+    );
+}
+
+/// M18. A preview has 30 seconds: then it is given up, its row goes, the log
+/// says so without a word of the prompt, and the next push owes a new one.
+#[test]
+fn a_preview_that_outlasts_its_time_is_given_up_and_the_next_projects_is_made() {
+    let (service, bucket, server, mut slow) = ready();
+    service.provision("org-2", "p-b", DAVE);
+    let mut next = diverged(&service, service.token(DAVE), "p-b");
+    previewed(&service, &next, Instant::now(), &server);
+    nothing_owed(&service);
+    bucket.set(|rules| rules.slow_paths = Some(("objects/p-a/", Duration::from_secs(6))));
+    slow.push(&service);
+    std::thread::sleep(Duration::from_secs(1));
+    next.push(&service);
+    let since = Instant::now();
+    previewed_within(&service, &next, since, Duration::from_secs(45), &server);
+    println!("the next project was previewed after {:?}", since.elapsed());
+    assert!(since.elapsed() > Duration::from_secs(20), "it did not wait");
+    nothing_owed(&service);
+    let log = server.log();
+    assert!(
+        log.contains("took longer than 30 seconds and is given up"),
+        "{log}"
+    );
+    assert!(!log.contains("Wave goodbye"), "{log}");
+    bucket.release();
+    let stale = report(&service, &slow.token, FEATURE).expect("the report before");
+    assert_ne!(stale["sourceValue"], slow.head());
+    slow.push(&service);
+    previewed(&service, &slow, Instant::now(), &server);
 }
 
 /// The public tables that hold nothing of one org.

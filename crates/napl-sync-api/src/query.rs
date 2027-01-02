@@ -13,9 +13,10 @@ use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt as _};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
 
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -29,6 +30,64 @@ const MAP_FILE: &str = ".q-map.json";
 const DOCUMENT_FILE: &str = ".q-document.json";
 const NO_DIFF: &str = "none";
 const BASE_ABSENT: &str = "absent";
+/// How many evaluations run at once, and how many of them may be one org's.
+const SLOTS: usize = 4;
+const SLOTS_OF_AN_ORG: usize = 2;
+/// How long a question or a page waits for its place before it is refused.
+const SLOT_WAIT: Duration = Duration::from_secs(5);
+
+/// The places for `q` and for pages, and the share of each org in them.
+pub struct QuerySlots {
+    all: Arc<Semaphore>,
+    orgs: Mutex<HashMap<String, Weak<Semaphore>>>,
+}
+
+/// One place, held until it is dropped.
+struct Slot {
+    _of_the_org: OwnedSemaphorePermit,
+    _of_all: OwnedSemaphorePermit,
+}
+
+impl Default for QuerySlots {
+    fn default() -> QuerySlots {
+        QuerySlots {
+            all: Arc::new(Semaphore::new(SLOTS)),
+            orgs: Mutex::default(),
+        }
+    }
+}
+
+impl QuerySlots {
+    /// The share of one org, kept for as long as somebody holds or waits for it.
+    fn share(&self, org: &str) -> Arc<Semaphore> {
+        let mut orgs = self.orgs.lock().unwrap_or_else(PoisonError::into_inner);
+        orgs.retain(|_, share| share.strong_count() > 0);
+        if let Some(share) = orgs.get(org).and_then(Weak::upgrade) {
+            return share;
+        }
+        let share = Arc::new(Semaphore::new(SLOTS_OF_AN_ORG));
+        orgs.insert(org.to_string(), Arc::downgrade(&share));
+        share
+    }
+
+    /// Takes a place of the org's share first, so that no org has more than its
+    /// share waiting among everybody's.
+    async fn take(&self, org: &str) -> Result<Slot, SyncError> {
+        let share = self.share(org);
+        let both = async {
+            let of_the_org = share.acquire_owned().await?;
+            let of_all = self.all.clone().acquire_owned().await?;
+            Ok::<Slot, tokio::sync::AcquireError>(Slot {
+                _of_the_org: of_the_org,
+                _of_all: of_all,
+            })
+        };
+        tokio::time::timeout(SLOT_WAIT, both)
+            .await
+            .map_err(|_| unavailable("every place for a query is taken"))?
+            .map_err(|error| unavailable(error.to_string()))
+    }
+}
 
 const CLOSURE_SQL: &str = "
 with recursive walk (hash) as (
@@ -885,11 +944,7 @@ pub async fn answer(
     if parse_ref(&reference) != Some(RefKind::Branch) {
         return Err(ref_name_invalid(&reference));
     }
-    let _slot = app
-        .query_slots
-        .acquire()
-        .await
-        .map_err(|error| unavailable(error.to_string()))?;
+    let _slot = app.query_slots.take(&who.org).await?;
     let found = closure(app, who, project, &reference).await?;
     let dir = laid_down(found).await?;
     evaluate(&app.settings.query, &dir.0, "evaluate", &expr).await
@@ -921,11 +976,7 @@ pub async fn view(
     {
         return Err(ref_name_invalid(name));
     }
-    let _slot = app
-        .query_slots
-        .acquire()
-        .await
-        .map_err(|error| unavailable(error.to_string()))?;
+    let _slot = app.query_slots.take(&who.org).await?;
     let mut found = closure(app, who, project, reference).await?;
     let since = match base {
         None => NO_DIFF.to_string(),

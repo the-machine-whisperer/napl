@@ -10,7 +10,7 @@ use crate::auth::{counted_for, member_caller, project_name_ok, token_hash, Sessi
 use crate::endings::Came;
 use crate::hold::{self, Access};
 use crate::server::{peer, read_body, App};
-use crate::wire::SyncError;
+use crate::wire::{unavailable, SyncError};
 use crate::{device, locks};
 use axum::body::Body;
 use axum::extract::Query;
@@ -63,6 +63,7 @@ pub struct Served {
     pub body: String,
     pub location: Option<String>,
     pub cookie: Option<String>,
+    pub retry_after: Option<u64>,
     pub outcome: &'static str,
     pub route: &'static str,
     pub project: Option<String>,
@@ -76,6 +77,7 @@ impl Served {
             body,
             location: None,
             cookie: None,
+            retry_after: None,
             outcome: "ok",
             route: "/app",
             project: None,
@@ -102,6 +104,9 @@ impl Served {
         }
         if let Some(cookie) = &self.cookie {
             set(HeaderName::from_static("set-cookie"), cookie);
+        }
+        if let Some(seconds) = self.retry_after {
+            set(HeaderName::from_static("retry-after"), &seconds.to_string());
         }
         response
     }
@@ -155,6 +160,7 @@ fn failure(error: &SyncError, principal: Option<&str>) -> Served {
     };
     let mut served = plain(error.status, title, &pages::message(said), principal);
     served.outcome = error.outcome;
+    served.retry_after = error.extra.get("retryAfterSeconds").and_then(Value::as_u64);
     served
 }
 
@@ -358,10 +364,24 @@ async fn on_branch(
     let mut shown = reader.branch(&branch, None).await?;
     publish(&mut shown);
     Ok(match tab {
-        "spec" => pages::spec(reader.project, &branch, refs, &shown),
+        "spec" => spec_apart(reader.project, branch, refs, shown).await?,
         "drift" => pages::drift(reader.project, &branch, refs, &shown),
         _ => pages::decisions(reader.project, &branch, refs, &shown),
     })
+}
+
+/// Reading the outline of a large prompt keeps a processor long, so the spec
+/// page is built away from the threads that serve requests.
+async fn spec_apart(
+    project: &str,
+    branch: String,
+    refs: &Refs,
+    shown: Value,
+) -> Result<String, SyncError> {
+    let (project, refs) = (project.to_string(), refs.clone());
+    tokio::task::spawn_blocking(move || pages::spec(&project, &branch, &refs, &shown))
+        .await
+        .map_err(|error| unavailable(format!("spec page: {error}")))
 }
 
 async fn compared(
