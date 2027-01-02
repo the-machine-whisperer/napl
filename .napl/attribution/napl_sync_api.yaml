@@ -3,24 +3,24 @@ target: "rust"
 stale: false
 entries:
   - promptLines:
-      - 107
-      - 111
+      - 119
+      - 123
     file: "crates/napl-sync-api/src/auth.rs"
     lines:
       - 1
-      - 529
+      - 531
     note: "open and token auth modes, SHA-256 bearer lookup, project-absent for another project's token, mint_token and token_hash"
   - promptLines:
-      - 141
-      - 148
+      - 153
+      - 162
     file: "crates/napl-sync-api/src/cas.rs"
     lines:
       - 1
-      - 689
+      - 892
     note: "cas moves one ref in one transaction: project row lock, evaluation order, presence walk and closed, promised rules, draft rule, stale and fast-forward checks, the single-transaction write"
   - promptLines:
-      - 39
-      - 49
+      - 51
+      - 61
     file: "crates/napl-sync-api/src/db.rs"
     lines: whole
     note: "Db pool limits and timeouts, the versioned schema files applied at start under an advisory lock, the service role and database failures reported as unavailable"
@@ -30,15 +30,15 @@ entries:
     file: "crates/napl-sync-api/src/envelope.rs"
     lines:
       - 1
-      - 767
+      - 1323
     note: "inspect judges an uploaded object in order, the kind allowlist, per-kind body parse, edges with roles and promisable flags, the I-07 decision shape"
   - promptLines:
-      - 266
-      - 272
+      - 290
+      - 296
     file: "crates/napl-sync-api/src/main.rs"
     lines:
       - 1
-      - 349
+      - 354
     note: "the napl-sync-api binary: serve and provision, the SYNC_CAS environment variables, exit code 2 for usage or configuration errors"
   - promptLines:
       - 15
@@ -49,168 +49,168 @@ entries:
       - 78
     note: "parse_ref classifies a ref name: the branches, proposals and conflicts families and their character sets and length limits"
   - promptLines:
-      - 27
-      - 27
+      - 39
+      - 39
     file: "crates/napl-sync-api/src/s3.rs"
     lines:
       - 1
-      - 198
+      - 214
     note: "ObjectStore bucket client: object_key layout, put_if_absent with If-None-Match star and precondition answers as Exists, get, unavailable otherwise"
   - promptLines:
-      - 177
-      - 186
+      - 191
+      - 204
     file: "crates/napl-sync-api/src/server.rs"
     lines:
       - 1
-      - 1980
+      - 2395
     note: "the router and the routes: path parsing, request-id handling, body parsing, error answers, the object and ref and events routes with the long-poll feed"
   - promptLines:
       - 11
       - 11
     file: "crates/napl-sync-api/src/wire.rs"
     lines:
-      - 1
-      - 331
+      - 2
+      - 465
     note: "SyncError and the status and outcome pairs, the request limits, is_hash and is_request_id"
   - promptLines:
-      - 29
-      - 31
+      - 41
+      - 43
     file: "crates/napl-sync-api/src/rescan.rs"
     lines:
       - 7
       - 65
     note: "the server-side rescan for secrets"
   - promptLines:
-      - 33
-      - 35
+      - 45
+      - 47
     file: "crates/napl-sync-api/src/transport.rs"
     lines:
       - 13
       - 192
     note: "postgres and the bucket are reached over verified tls"
   - promptLines:
-      - 113
-      - 117
+      - 125
+      - 129
     file: "crates/napl-sync-api/src/device.rs"
     lines:
       - 14
       - 675
     note: "the device flow that signs a person in"
   - promptLines:
-      - 119
-      - 121
+      - 131
+      - 133
     file: "crates/napl-sync-api/src/tenancy.rs"
     lines:
-      - 15
-      - 626
+      - 17
+      - 660
     note: "orgs, projects, members and grants"
   - promptLines:
-      - 123
-      - 129
+      - 135
+      - 141
     file: "crates/napl-sync-api/src/policy.rs"
     lines:
       - 4
       - 352
     note: "the policy of a project"
   - promptLines:
-      - 131
-      - 139
+      - 143
+      - 151
     file: "crates/napl-sync-api/src/landing.rs"
     lines:
       - 15
-      - 1027
+      - 1046
     note: "how a landing is judged when a branch moves"
   - promptLines:
-      - 149
-      - 151
+      - 163
+      - 165
     file: "crates/napl-sync-api/src/records.rs"
     lines:
       - 7
       - 145
     note: "the record files of a branch"
   - promptLines:
-      - 187
-      - 214
+      - 205
+      - 234
     file: "crates/napl-sync-api/src/web/mod.rs"
     lines:
       - 2
-      - 630
+      - 650
     note: "the web read surface under app, server rendered and working without script"
   - promptLines:
-      - 187
-      - 214
+      - 205
+      - 234
     file: "crates/napl-sync-api/src/web/pages.rs"
     lines:
       - 10
-      - 673
+      - 680
     note: "the pages of the web read surface"
   - promptLines:
-      - 187
-      - 214
+      - 205
+      - 234
     file: "crates/napl-sync-api/src/web/session.rs"
     lines:
       - 11
       - 240
     note: "the web sign-in links and sessions"
   - promptLines:
-      - 187
-      - 214
+      - 205
+      - 234
     file: "crates/napl-sync-api/src/web/html.rs"
     lines:
       - 1
       - 164
     note: "the html the web pages are written with"
   - promptLines:
-      - 187
-      - 214
+      - 205
+      - 234
     file: "crates/napl-sync-api/src/web/view.rs"
     lines:
       - 10
       - 147
     note: "what the web surface reads of a branch"
   - promptLines:
-      - 187
-      - 214
+      - 205
+      - 234
     file: "crates/napl-sync-api/src/web/blocks.rs"
     lines:
       - 3
-      - 137
+      - 143
     note: "the blocks a prompt is shown as"
   - promptLines:
-      - 187
-      - 214
+      - 205
+      - 234
     file: "crates/napl-sync-api/src/web/style.rs"
     lines:
       - 1
       - 9
     note: "the style of the web pages"
   - promptLines:
-      - 216
-      - 218
+      - 236
+      - 238
     file: "crates/napl-sync-api/src/openapi.rs"
     lines:
       - 3
-      - 442
+      - 469
     note: "the openapi document of the service"
   - promptLines:
-      - 220
-      - 226
+      - 240
+      - 246
     file: "crates/napl-sync-api/src/query.rs"
     lines:
-      - 19
-      - 1130
+      - 22
+      - 1233
     note: "the hosted query document"
   - promptLines:
-      - 228
-      - 230
+      - 248
+      - 250
     file: "crates/napl-sync-api/src/merge.rs"
     lines:
-      - 22
-      - 522
+      - 27
+      - 746
     note: "the merge preview"
   - promptLines:
-      - 238
-      - 240
+      - 262
+      - 264
     file: "crates/napl-sync-api/src/maintenance.rs"
     lines:
       - 8
@@ -225,176 +225,176 @@ entries:
       - 1
     note: "the crate has no proto feature, so the file is under no feature gate"
   - promptLines:
-      - 115
-      - 115
+      - 127
+      - 127
     file: "crates/napl-sync-api/src/device.rs"
     lines:
       - 93
       - 93
     note: "the verification address is the approval page"
   - promptLines:
-      - 121
-      - 121
+      - 133
+      - 133
     file: "crates/napl-sync-api/src/tenancy.rs"
     lines:
-      - 351
-      - 354
+      - 380
+      - 383
     note: "losing ownership ends the invitations the member made"
   - promptLines:
-      - 121
-      - 121
+      - 133
+      - 133
     file: "crates/napl-sync-api/src/tenancy.rs"
     lines:
-      - 407
-      - 408
+      - 436
+      - 437
     note: "removing a member ends the open invitations for them and by them"
   - promptLines:
-      - 127
-      - 127
+      - 139
+      - 139
     file: "crates/napl-sync-api/src/policy.rs"
     lines:
       - 10
       - 24
     note: "rawSync and review.viaPr are the two settings not offered, each with its reason"
   - promptLines:
-      - 155
-      - 155
+      - 169
+      - 169
     file: "crates/napl-sync-api/src/hold.rs"
     lines:
       - 28
       - 35
     note: "a suspended project refuses every route that is not open and a frozen one refuses writes"
   - promptLines:
-      - 157
-      - 157
+      - 171
+      - 171
     file: "crates/napl-sync-api/src/hold.rs"
     lines:
       - 48
       - 86
     note: "the switches are read from the database on every request and inside a writing transaction"
   - promptLines:
-      - 157
-      - 157
+      - 171
+      - 171
     file: "crates/napl-sync-api/src/server.rs"
     lines:
-      - 1550
-      - 1558
+      - 1900
+      - 1908
     note: "the hold is asked after the caller is known to have a place in the project"
   - promptLines:
-      - 159
-      - 159
+      - 173
+      - 173
     file: "crates/napl-sync-api/src/hold.rs"
     lines:
       - 37
       - 45
     note: "an upload past the own or default quota is quota-exceeded"
   - promptLines:
-      - 159
-      - 159
+      - 173
+      - 173
     file: "crates/napl-sync-api/src/server.rs"
     lines:
-      - 759
-      - 767
+      - 829
+      - 837
     note: "the quota is judged again after the insert"
   - promptLines:
-      - 163
-      - 163
+      - 177
+      - 177
     file: "crates/napl-sync-api/src/invitation.rs"
     lines:
       - 135
       - 203
     note: "an owner in person invites, one open link per principal and at most 100"
   - promptLines:
-      - 165
-      - 165
+      - 179
+      - 179
     file: "crates/napl-sync-api/src/invitation.rs"
     lines:
       - 357
       - 485
     note: "accepting spends the link, approves the code and joins the principal in one transaction"
   - promptLines:
-      - 169
-      - 171
+      - 183
+      - 185
     file: "crates/napl-sync-api/src/invitation.rs"
     lines:
       - 259
       - 296
     note: "an owner's link signs a name in by itself only when it never belonged to a project of the org, the operator's only while no sign-in without a limit is live; otherwise a sign-in of that name that reaches the org has to prove it"
   - promptLines:
-      - 177
-      - 177
+      - 191
+      - 191
     file: "crates/napl-sync-api/src/server.rs"
     lines:
-      - 204
-      - 247
+      - 225
+      - 269
     note: "project routes are one table of method, path and what each does to the project"
   - promptLines:
-      - 181
-      - 181
+      - 195
+      - 195
     file: "crates/napl-sync-api/src/server.rs"
     lines:
-      - 602
-      - 611
+      - 670
+      - 680
     note: "the hold is judged before whether the object is stored and before the quota"
   - promptLines:
-      - 202
-      - 202
+      - 222
+      - 222
     file: "crates/napl-sync-api/src/web/mod.rs"
     lines:
       - 43
       - 58
     note: "the pages are one table of method, path and access"
   - promptLines:
-      - 204
-      - 204
+      - 224
+      - 224
     file: "crates/napl-sync-api/src/web/approve.rs"
     lines:
       - 225
       - 318
     note: "the approval page posts a typed code for the signed-in person or joins by invitation"
   - promptLines:
-      - 238
-      - 238
+      - 262
+      - 262
     file: "crates/napl-sync-api/src/maintenance.rs"
     lines:
       - 127
       - 148
     note: "provision can also make the owner invitation in the same step"
   - promptLines:
-      - 238
-      - 238
+      - 262
+      - 262
     file: "crates/napl-sync-api/src/maintenance.rs"
     lines:
       - 258
       - 313
     note: "the switches are idempotent, take one project or all and write an audit row"
   - promptLines:
-      - 270
-      - 270
+      - 294
+      - 294
     file: "crates/napl-sync-api/src/main.rs"
     lines:
-      - 110
-      - 150
+      - 115
+      - 155
     note: "serve reads the project quota flag among its options"
   - promptLines:
-      - 272
-      - 272
+      - 296
+      - 296
     file: "crates/napl-sync-api/src/main.rs"
     lines:
-      - 178
-      - 204
+      - 183
+      - 209
     note: "freeze, thaw, suspend, resume and quota are operator commands"
   - promptLines:
-      - 272
-      - 272
+      - 296
+      - 296
     file: "crates/napl-sync-api/src/main.rs"
     lines:
-      - 298
-      - 325
+      - 303
+      - 330
     note: "the operator commands the binary dispatches"
   - promptLines:
-      - 125
-      - 125
+      - 137
+      - 137
     file: "crates/napl-sync-api/src/policy.rs"
     lines:
       - 224
@@ -405,1526 +405,2238 @@ entries:
       - 11
     file: "crates/napl-sync-api/src/wire.rs"
     lines:
-      - 121
-      - 127
+      - 160
+      - 166
     note: "body_timeout is the 408 body-timeout refusal"
   - promptLines:
       - 19
       - 19
     file: "crates/napl-sync-api/src/envelope.rs"
     lines:
-      - 555
-      - 557
+      - 1093
+      - 1095
     note: "more than MAX_EDGES edges and prompt references together is resource-limit"
   - promptLines:
-      - 27
-      - 27
+      - 39
+      - 39
+    file: "crates/napl-sync-api/src/s3.rs"
+    lines:
+      - 179
+      - 187
+    note: "delete removes an object and treats an absent one (404) as removed"
+  - promptLines:
+      - 39
+      - 39
     file: "crates/napl-sync-api/src/s3.rs"
     lines:
       - 163
-      - 171
-    note: "delete removes an object and treats an absent one (404) as removed"
-  - promptLines:
-      - 27
-      - 27
-    file: "crates/napl-sync-api/src/s3.rs"
-    lines:
-      - 147
-      - 160
+      - 176
     note: "list asks for one project's objects a page at a time, after a given key"
   - promptLines:
-      - 39
-      - 39
+      - 51
+      - 51
     file: "crates/napl-sync-api/src/db.rs"
     lines:
       - 14
-      - 27
-    note: "24 connections for everybody, 12 for endings and one for asking, 2 s wait and connect timeout, 2.5 s statement timeout, 250 ms probe, keepalive 10/5/3 and 5 s TCP user timeout"
+      - 30
+    note: "24 connections for everybody, 12 for endings and one for asking, 2 s wait and connect timeout, 30 s where nobody waits, 2.5 s statement timeout, 250 ms probe, keepalive 10/5/3 and 5 s TCP user timeout"
   - promptLines:
-      - 43
-      - 43
+      - 55
+      - 55
     file: "crates/napl-sync-api/src/db.rs"
     lines:
-      - 33
-      - 41
-    note: "the seven versioned schema files under migrations, in order"
+      - 36
+      - 45
+    note: "the eight versioned schema files under migrations, in order"
   - promptLines:
-      - 47
-      - 47
+      - 59
+      - 59
     file: "crates/napl-sync-api/src/db.rs"
     lines:
-      - 556
-      - 558
+      - 603
+      - 605
     note: "a server older than PostgreSQL 17 is refused"
   - promptLines:
-      - 59
-      - 59
+      - 71
+      - 71
     file: "crates/napl-sync-api/src/auth.rs"
     lines:
-      - 399
-      - 404
+      - 401
+      - 406
     note: "whoever writes shares the name of the principal, or of the root of the grant, before being asked again"
   - promptLines:
-      - 55
-      - 55
+      - 67
+      - 67
     file: "crates/napl-sync-api/src/tenancy.rs"
     lines:
-      - 93
-      - 101
+      - 98
+      - 106
     note: "ending a person ends every grant that goes back to them by their root"
   - promptLines:
-      - 57
-      - 57
+      - 69
+      - 69
     file: "crates/napl-sync-api/src/auth.rs"
     lines:
       - 187
       - 189
     note: "a row stands while its chain is live and its standing is there, asked in the same statement"
   - promptLines:
-      - 57
-      - 57
+      - 69
+      - 69
     file: "crates/napl-sync-api/src/device.rs"
     lines:
       - 113
       - 144
     note: "sign-ins stand on one standings row per name and limit; a new one gets a new number"
   - promptLines:
-      - 57
-      - 57
+      - 69
+      - 69
     file: "crates/napl-sync-api/src/tenancy.rs"
     lines:
-      - 50
-      - 74
+      - 55
+      - 79
     note: "grants stand on one grant_standings row per project and root"
   - promptLines:
-      - 57
-      - 57
+      - 69
+      - 69
     file: "crates/napl-sync-api/src/tenancy.rs"
     lines:
-      - 79
-      - 90
+      - 84
+      - 95
     note: "a demotion or removal deletes the grant standing of that name and project"
   - promptLines:
-      - 57
-      - 57
+      - 69
+      - 69
     file: "crates/napl-sync-api/src/tenancy.rs"
     lines:
-      - 124
-      - 135
+      - 129
+      - 140
     note: "removal from the last project of an org deletes the standing of that name and org, whatever hangs on it"
   - promptLines:
-      - 63
-      - 63
+      - 75
+      - 75
     file: "crates/napl-sync-api/src/locks.rs"
     lines:
       - 10
       - 13
     note: "HOLD_LIMIT: a name is held at most 900 milliseconds, enforced by the database"
   - promptLines:
-      - 63
-      - 63
+      - 75
+      - 75
     file: "crates/napl-sync-api/src/locks.rs"
     lines:
       - 134
       - 143
     note: "transaction_timeout is set in the statement that takes the name lock"
   - promptLines:
-      - 63
-      - 63
+      - 75
+      - 75
     file: "crates/napl-sync-api/src/locks.rs"
     lines:
       - 70
       - 83
     note: "a caller's time starts in the statement that takes the project's row"
   - promptLines:
-      - 63
-      - 63
+      - 75
+      - 75
     file: "crates/napl-sync-api/src/locks.rs"
     lines:
       - 114
       - 128
     note: "an ending that ran out of its time is done again, up to 3 tries within 2 seconds"
   - promptLines:
-      - 63
-      - 63
+      - 75
+      - 75
     file: "crates/napl-sync-api/src/server.rs"
     lines:
-      - 1342
-      - 1351
+      - 1617
+      - 1626
     note: "a member change and a removal are insisted on"
   - promptLines:
-      - 63
-      - 63
+      - 75
+      - 75
     file: "crates/napl-sync-api/src/merge.rs"
     lines:
-      - 319
-      - 319
+      - 557
+      - 557
     note: "the merge worker's move of its own ref is insisted on"
   - promptLines:
-      - 69
-      - 69
+      - 81
+      - 81
     file: "crates/napl-sync-api/src/locks.rs"
     lines:
       - 22
       - 37
     note: "the kinds of advisory lock, each its own space of numbers"
   - promptLines:
-      - 69
-      - 69
+      - 81
+      - 81
     file: "crates/napl-sync-api/src/locks.rs"
     lines:
       - 41
       - 44
     note: "the second number is the first 32 bits of the SHA-256 of the key"
   - promptLines:
-      - 75
-      - 77
+      - 87
+      - 89
     file: "crates/napl-sync-api/src/locks.rs"
     lines:
       - 101
       - 108
     note: "the turn of a project comes before its row"
   - promptLines:
-      - 73
-      - 73
+      - 85
+      - 85
     file: "crates/napl-sync-api/src/erasure.rs"
     lines:
       - 578
       - 580
     note: "an erasure keeps the one lock of all erasures in a transaction of its own that takes nothing else"
   - promptLines:
-      - 74
-      - 77
+      - 86
+      - 89
     file: "crates/napl-sync-api/src/collect.rs"
     lines:
-      - 229
-      - 238
+      - 237
+      - 246
     note: "gc's deleting step takes the project's byte count before the turn and the row"
   - promptLines:
-      - 80
-      - 80
+      - 92
+      - 92
     file: "crates/napl-sync-api/src/device.rs"
     lines:
       - 530
       - 537
     note: "the counts of wrong codes are taken one at a time, the name's before the inviter's"
   - promptLines:
-      - 61
-      - 61
+      - 73
+      - 73
     file: "crates/napl-sync-api/src/device.rs"
     lines:
       - 443
       - 454
     note: "a sign-out ends the chain and commits, then leaves the name to wait for what is in flight in it"
   - promptLines:
-      - 59
-      - 59
+      - 71
+      - 71
     file: "crates/napl-sync-api/src/device.rs"
     lines:
       - 342
       - 343
     note: "refreshing goes into the name, then asks whether the principal is known"
   - promptLines:
-      - 107
-      - 107
+      - 119
+      - 119
     file: "crates/napl-sync-api/src/auth.rs"
     lines:
       - 281
       - 300
     note: "sign-in and membership are read in one statement, limited to the org of a limited sign-in"
   - promptLines:
-      - 107
-      - 107
+      - 119
+      - 119
     file: "crates/napl-sync-api/src/auth.rs"
     lines:
-      - 465
-      - 479
+      - 467
+      - 481
     note: "a bearer hash is looked up as a grant and then as a session; a grant for another project is project-absent"
   - promptLines:
-      - 111
-      - 111
+      - 123
+      - 123
     file: "crates/napl-sync-api/src/auth.rs"
     lines:
-      - 372
-      - 385
+      - 374
+      - 387
     note: "ask answers whether the session or grant still lives with a role that is enough, else unauthenticated"
   - promptLines:
-      - 111
-      - 111
+      - 123
+      - 123
     file: "crates/napl-sync-api/src/auth.rs"
     lines:
-      - 387
-      - 405
+      - 389
+      - 407
     note: "still goes into the name of whoever calls and asks again, so an ending that has answered is seen and a later one waits for the write"
   - promptLines:
-      - 111
-      - 111
+      - 123
+      - 123
     file: "crates/napl-sync-api/src/cas.rs"
     lines:
-      - 564
-      - 565
+      - 765
+      - 766
     note: "a compare-and-swap is judged by the role found then, before the write"
   - promptLines:
-      - 115
-      - 115
+      - 127
+      - 127
     file: "crates/napl-sync-api/src/device.rs"
     lines:
       - 69
       - 76
     note: "20 live device codes per source or 10,000 in all answer 429 slow-down"
   - promptLines:
-      - 115
-      - 115
+      - 127
+      - 127
     file: "crates/napl-sync-api/src/server.rs"
     lines:
-      - 1160
-      - 1175
+      - 1429
+      - 1444
     note: "the source is the last entry of the named header or the peer, an IPv6 one by its /64, kept as SHA-256"
   - promptLines:
-      - 115
-      - 115
+      - 127
+      - 127
     file: "crates/napl-sync-api/src/device.rs"
     lines:
       - 514
       - 526
     note: "wrong codes are counted per name and limit within the window, and past the limit the name is refused"
   - promptLines:
-      - 115
-      - 115
+      - 127
+      - 127
     file: "crates/napl-sync-api/src/device.rs"
     lines:
       - 355
       - 360
     note: "a used refresh token ends the chain if among the kept ones, and is unauthenticated either way"
   - promptLines:
-      - 115
-      - 115
+      - 127
+      - 127
     file: "crates/napl-sync-api/src/device.rs"
     lines:
       - 307
       - 313
     note: "a chain forgets used refresh tokens older than KEPT_USED"
   - promptLines:
-      - 117
-      - 117
+      - 129
+      - 129
     file: "crates/napl-sync-api/src/auth.rs"
     lines:
       - 289
       - 290
     note: "a limited sign-in reaches only memberships in its org"
   - promptLines:
-      - 117
-      - 117
+      - 129
+      - 129
     file: "crates/napl-sync-api/src/device.rs"
     lines:
       - 612
       - 625
     note: "a code that would not sign in is refused and counted without the name; an approval goes into the name and looks again that the approving sign-in lives"
   - promptLines:
-      - 121
-      - 121
+      - 133
+      - 133
     file: "crates/napl-sync-api/src/tenancy.rs"
     lines:
-      - 106
-      - 121
+      - 111
+      - 126
     note: "a project holds at most LIVE_TOKENS live grants, whoever printed them"
   - promptLines:
-      - 121
-      - 121
+      - 133
+      - 133
     file: "crates/napl-sync-api/src/tenancy.rs"
     lines:
-      - 304
-      - 316
+      - 333
+      - 345
     note: "an erased principal does not count as the owner that has to remain"
   - promptLines:
-      - 121
-      - 121
+      - 133
+      - 133
     file: "crates/napl-sync-api/src/tenancy.rs"
     lines:
-      - 124
-      - 144
+      - 129
+      - 149
     note: "removal ends the grants and, with no membership left in the org, the sign-ins limited to it"
   - promptLines:
-      - 121
-      - 121
+      - 133
+      - 133
     file: "crates/napl-sync-api/src/tenancy.rs"
     lines:
-      - 404
-      - 406
+      - 433
+      - 435
     note: "removal takes the project row, asks again, and goes on while frozen but not while suspended"
   - promptLines:
-      - 121
-      - 121
+      - 133
+      - 133
     file: "crates/napl-sync-api/src/tenancy.rs"
     lines:
-      - 228
-      - 230
+      - 255
+      - 257
     note: "minting asks again under the project row and then for room for a grant"
   - promptLines:
-      - 143
-      - 143
+      - 155
+      - 155
     file: "crates/napl-sync-api/src/cas.rs"
     lines:
-      - 545
-      - 551
+      - 746
+      - 752
     note: "the first step waits for the turn without the row, asks, judges, marks complete and asks again"
   - promptLines:
-      - 143
-      - 143
+      - 155
+      - 155
     file: "crates/napl-sync-api/src/cas.rs"
     lines:
-      - 656
-      - 660
+      - 858
+      - 862
     note: "the move follows the preparation in its own transaction, opened under the project"
   - promptLines:
-      - 143
-      - 143
+      - 155
+      - 155
     file: "crates/napl-sync-api/src/cas.rs"
     lines:
-      - 686
-      - 687
+      - 889
+      - 890
     note: "last it asks for the caller once more and commits"
   - promptLines:
-      - 155
-      - 155
+      - 169
+      - 169
     file: "crates/napl-sync-api/src/server.rs"
     lines:
-      - 241
-      - 243
+      - 263
+      - 265
     note: "removing a member or withdrawing an invitation is listed as a read, so a freeze lets it go on"
   - promptLines:
-      - 157
-      - 157
+      - 171
+      - 171
     file: "crates/napl-sync-api/src/server.rs"
     lines:
-      - 1535
-      - 1538
+      - 1795
+      - 1798
     note: "the event feed and the query ask for the caller and the hold again before they answer"
   - promptLines:
-      - 159
-      - 159
+      - 173
+      - 173
     file: "crates/napl-sync-api/src/server.rs"
     lines:
-      - 759
-      - 765
+      - 829
+      - 835
     note: "the quota is judged again after the insert, against the count without this upload"
   - promptLines:
-      - 159
-      - 159
+      - 173
+      - 173
     file: "crates/napl-sync-api/src/server.rs"
     lines:
-      - 800
-      - 806
+      - 870
+      - 876
     note: "the bytes of a refused upload are removed from the bucket"
   - promptLines:
-      - 165
-      - 165
+      - 179
+      - 179
     file: "crates/napl-sync-api/src/invitation.rs"
     lines:
       - 394
       - 399
     note: "a code that would not sign in is counted without going into the name, which is entered only when the link is about to be spent"
   - promptLines:
-      - 165
-      - 165
+      - 179
+      - 179
     file: "crates/napl-sync-api/src/invitation.rs"
     lines:
       - 399
       - 408
     note: "in the name the proof is asked again before the code is approved"
   - promptLines:
-      - 167
-      - 167
+      - 181
+      - 181
     file: "crates/napl-sync-api/src/invitation.rs"
     lines:
       - 387
       - 393
     note: "the code is approved with the limit of the link"
   - promptLines:
-      - 171
-      - 171
+      - 185
+      - 185
     file: "crates/napl-sync-api/src/maintenance.rs"
     lines:
       - 25
       - 46
     note: "provision --owner ends the name's sign-ins limited to the org in a transaction of its own, before it is owner"
   - promptLines:
-      - 177
-      - 177
+      - 191
+      - 191
     file: "crates/napl-sync-api/src/server.rs"
     lines:
-      - 470
-      - 477
+      - 492
+      - 499
     note: "a body that has not arrived in time is body-timeout"
   - promptLines:
-      - 181
-      - 181
+      - 195
+      - 195
     file: "crates/napl-sync-api/src/server.rs"
     lines:
-      - 837
-      - 870
-    note: "an upload is judged: envelope, reviewer limit, secret scan, then asked, held, stored, draft rule and quota"
+      - 985
+      - 1040
+    note: "an upload is judged: envelope, reviewer limit, secret scan, then asked, held, whether it is code, stored, draft rule and quota"
   - promptLines:
-      - 183
-      - 183
+      - 201
+      - 201
     file: "crates/napl-sync-api/src/server.rs"
     lines:
-      - 786
-      - 808
+      - 856
+      - 881
     note: "put and index run together and bytes put with no row are removed"
   - promptLines:
-      - 183
-      - 183
+      - 201
+      - 201
     file: "crates/napl-sync-api/src/server.rs"
     lines:
-      - 876
-      - 878
+      - 1041
+      - 1043
     note: "they run on a task of their own, so a client hanging up stops neither"
   - promptLines:
-      - 183
-      - 183
+      - 201
+      - 201
     file: "crates/napl-sync-api/src/collect.rs"
     lines:
-      - 321
-      - 341
+      - 329
+      - 349
     note: "bytes go only when no row holds the name, which is held while they are looked at and deleted"
   - promptLines:
-      - 183
-      - 183
+      - 201
+      - 201
     file: "crates/napl-sync-api/src/server.rs"
     lines:
-      - 724
-      - 744
+      - 793
+      - 814
     note: "the index step asks again whether the caller is still let in"
   - promptLines:
-      - 204
-      - 204
+      - 224
+      - 224
     file: "crates/napl-sync-api/src/web/approve.rs"
     lines:
       - 225
       - 232
     note: "both posts refuse another site; a typed code needs a web session"
   - promptLines:
-      - 204
-      - 204
+      - 224
+      - 224
     file: "crates/napl-sync-api/src/web/approve.rs"
     lines:
       - 262
       - 270
     note: "the join post refuses another site and takes the invitation token"
   - promptLines:
-      - 208
-      - 208
+      - 228
+      - 228
     file: "crates/napl-sync-api/src/web/session.rs"
     lines:
       - 40
       - 53
     note: "at most LIVE_LINKS live links per principal and limit, else slow-down"
   - promptLines:
-      - 212
-      - 212
+      - 232
+      - 232
     file: "crates/napl-sync-api/src/web/mod.rs"
     lines:
-      - 232
-      - 237
+      - 238
+      - 243
     note: "another site is known by Sec-Fetch-Site, else by an Origin other than the public one"
   - promptLines:
-      - 232
-      - 232
+      - 252
+      - 252
     file: "crates/napl-sync-api/src/merge.rs"
     lines:
-      - 338
-      - 350
+      - 577
+      - 589
     note: "a report is put first and then indexed, and bytes this worker put go when the row does not come about"
   - promptLines:
-      - 232
-      - 232
+      - 252
+      - 252
     file: "crates/napl-sync-api/src/merge.rs"
     lines:
-      - 395
-      - 405
+      - 636
+      - 646
     note: "the ref moves only if the report is still stored"
   - promptLines:
-      - 234
-      - 234
+      - 254
+      - 254
     file: "crates/napl-sync-api/src/merge.rs"
     lines:
-      - 279
-      - 283
-    note: "the worker reads the switches before it starts"
+      - 512
+      - 517
+    note: "the worker reads the switches before it writes"
   - promptLines:
-      - 234
-      - 234
+      - 254
+      - 254
     file: "crates/napl-sync-api/src/merge.rs"
     lines:
-      - 390
-      - 392
+      - 631
+      - 633
     note: "and again in the transaction of the report's row"
   - promptLines:
-      - 234
-      - 234
+      - 254
+      - 254
     file: "crates/napl-sync-api/src/merge.rs"
     lines:
-      - 416
-      - 417
+      - 657
+      - 658
     note: "and again in the transaction of the ref"
   - promptLines:
-      - 238
-      - 238
+      - 262
+      - 262
     file: "crates/napl-sync-api/src/maintenance.rs"
     lines:
       - 294
       - 298
     note: "a freeze of all is kept in service_freeze for projects provisioned later"
   - promptLines:
-      - 240
-      - 240
+      - 264
+      - 264
     file: "crates/napl-sync-api/src/maintenance.rs"
     lines:
       - 50
       - 67
     note: "provision takes the org, the project and its row in one try that waits for them together"
   - promptLines:
-      - 240
-      - 240
+      - 264
+      - 264
     file: "crates/napl-sync-api/src/maintenance.rs"
     lines:
       - 189
       - 203
     note: "it tries again, first looks whether the last try was committed, and gives up saying what has changed"
   - promptLines:
-      - 240
-      - 240
+      - 264
+      - 264
     file: "crates/napl-sync-api/src/steps.rs"
     lines:
       - 224
       - 240
     note: "10 tries with a pause of 200 milliseconds between them"
   - promptLines:
-      - 244
-      - 244
+      - 268
+      - 268
     file: "crates/napl-sync-api/src/steps.rs"
     lines:
       - 13
       - 22
     note: "the constants: 10 tries, a 200 ms pause, a row weighing 10 and an edge 1, lots of 1,000 up to 20,000, 100 and 250 ms bounds and a 20 ms rest"
   - promptLines:
-      - 244
-      - 244
+      - 268
+      - 268
     file: "crates/napl-sync-api/src/steps.rs"
     lines:
       - 105
       - 130
     note: "a try waits for its locks within one bound, and half of it once it has a project's turn or row"
   - promptLines:
-      - 244
-      - 244
+      - 268
+      - 268
     file: "crates/napl-sync-api/src/steps.rs"
     lines:
       - 275
       - 307
     note: "a lot doubles when short, halves when long, quarters when it ran out, and the command rests as long as it held"
   - promptLines:
-      - 248
-      - 248
+      - 272
+      - 272
     file: "crates/napl-sync-api/src/erasure.rs"
     lines:
       - 116
       - 217
     note: "every table that names a person, rewritten to the tombstone or deleted"
   - promptLines:
-      - 248
-      - 248
+      - 272
+      - 272
     file: "crates/napl-sync-api/src/erasure.rs"
     lines:
       - 270
       - 276
     note: "the tombstone is erased: and a random id"
   - promptLines:
-      - 248
-      - 248
+      - 272
+      - 272
     file: "crates/napl-sync-api/src/erasure.rs"
     lines:
       - 357
       - 371
     note: "one erase audit row per project, naming only the tombstone"
   - promptLines:
-      - 252
-      - 252
+      - 276
+      - 276
     file: "crates/napl-sync-api/src/erasure.rs"
     lines:
       - 315
       - 328
     note: "step 1 writes the name with its tombstone into erasures and ends all the name's access, in one transaction"
   - promptLines:
-      - 252
-      - 252
+      - 276
+      - 276
     file: "crates/napl-sync-api/src/erasure.rs"
     lines:
       - 302
       - 308
     note: "all standings of the name and all grant standings rooted in it are deleted"
   - promptLines:
-      - 253
-      - 253
+      - 277
+      - 277
     file: "crates/napl-sync-api/src/erasure.rs"
     lines:
       - 383
       - 417
     note: "one lot holds the turn and row, the row, or nothing, and writes the audit row of its project"
   - promptLines:
-      - 253
-      - 253
+      - 277
+      - 277
     file: "crates/napl-sync-api/src/erasure.rs"
     lines:
       - 455
       - 478
     note: "finds rows without a lock and rewrites them project by project; rows somebody else can go on writing are listed once, before anything is changed"
   - promptLines:
-      - 254
-      - 254
+      - 278
+      - 278
     file: "crates/napl-sync-api/src/erasure.rs"
     lines:
       - 514
       - 549
     note: "forgetting deletes the principal row and writes it anew for a member made meanwhile, waits for whoever is adding one, then writes their rows again and deletes the row in erasures"
   - promptLines:
-      - 256
-      - 256
+      - 280
+      - 280
     file: "crates/napl-sync-api/src/erasure.rs"
     lines:
       - 582
       - 587
     note: "the first step error says nothing changed, a later one says access ended and to run it again"
   - promptLines:
-      - 256
-      - 256
+      - 280
+      - 280
     file: "crates/napl-sync-api/src/erasure.rs"
     lines:
       - 319
       - 322
     note: "run again, an erasure goes on with its tombstone"
   - promptLines:
-      - 260
-      - 260
+      - 284
+      - 284
     file: "crates/napl-sync-api/src/collect.rs"
     lines:
-      - 43
-      - 76
+      - 51
+      - 84
     note: "reachability follows every edge and keeps past snapshots and provenances whose target is reached"
   - promptLines:
-      - 260
-      - 260
+      - 284
+      - 284
     file: "crates/napl-sync-api/src/collect.rs"
     lines:
-      - 212
-      - 218
+      - 220
+      - 226
     note: "unreachable objects are marked and lose their completeness mark"
   - promptLines:
-      - 260
-      - 260
+      - 284
+      - 284
     file: "crates/napl-sync-api/src/collect.rs"
     lines:
-      - 241
-      - 258
+      - 249
+      - 266
     note: "rows unreachable for more than the grace days are deleted with their edges"
   - promptLines:
-      - 260
-      - 260
+      - 284
+      - 284
     file: "crates/napl-sync-api/src/collect.rs"
     lines:
-      - 303
-      - 307
+      - 311
+      - 315
     note: "bytes go after the rows are committed, each while its name is held"
   - promptLines:
-      - 260
-      - 260
+      - 284
+      - 284
     file: "crates/napl-sync-api/src/collect.rs"
     lines:
-      - 360
-      - 374
+      - 368
+      - 382
     note: "bucket objects without a row written more than one day ago are deleted"
   - promptLines:
-      - 260
-      - 260
+      - 284
+      - 284
     file: "crates/napl-sync-api/src/collect.rs"
     lines:
-      - 394
-      - 422
+      - 395
+      - 437
     note: "the sweep deletes expired and unsupported rows in steps of 5,000, skipping held ones"
   - promptLines:
-      - 260
-      - 260
+      - 284
+      - 284
     file: "crates/napl-sync-api/src/main.rs"
     lines:
-      - 234
-      - 252
+      - 239
+      - 257
     note: "gc prints unreachable, deleted, expired and orphaned"
   - promptLines:
-      - 262
-      - 262
+      - 286
+      - 286
     file: "crates/napl-sync-api/src/collect.rs"
     lines:
-      - 110
       - 118
+      - 126
     note: "the look is one repeatable-read, read-only transaction that holds nothing"
   - promptLines:
-      - 262
-      - 262
+      - 286
+      - 286
     file: "crates/napl-sync-api/src/collect.rs"
     lines:
-      - 170
-      - 177
+      - 178
+      - 185
     note: "each lot takes turn and row and first compares what was read"
   - promptLines:
-      - 262
-      - 262
+      - 286
+      - 286
     file: "crates/napl-sync-api/src/collect.rs"
     lines:
-      - 193
-      - 228
+      - 201
+      - 236
     note: "clearing and marking come before any deletion"
   - promptLines:
-      - 262
-      - 262
+      - 286
+      - 286
     file: "crates/napl-sync-api/src/collect.rs"
     lines:
-      - 276
-      - 285
+      - 284
+      - 293
     note: "a changed project is read again, at most 10 times"
   - promptLines:
-      - 262
-      - 262
+      - 286
+      - 286
     file: "crates/napl-sync-api/src/collect.rs"
     lines:
-      - 308
-      - 315
+      - 316
+      - 323
     note: "what is left waits for the next gc, said on standard error"
   - promptLines:
-      - 268
-      - 268
+      - 292
+      - 292
     file: "crates/napl-sync-api/src/main.rs"
     lines:
-      - 280
-      - 296
+      - 285
+      - 301
     note: "an unknown command, flag or word and a flag without its value are usage errors"
   - promptLines:
-      - 268
-      - 268
+      - 292
+      - 292
     file: "crates/napl-sync-api/src/main.rs"
     lines:
-      - 299
-      - 307
+      - 304
+      - 312
     note: "help prints the usage only, serve is the default, and the check runs before anything is read"
   - promptLines:
-      - 218
-      - 218
+      - 238
+      - 238
     file: "crates/napl-sync-api/src/openapi.rs"
     lines:
-      - 429
-      - 429
+      - 456
+      - 456
     note: "the document's description gives the outcomes of a held or full project, and what goes on while frozen"
   - promptLines:
-      - 121
-      - 121
+      - 133
+      - 133
     file: "crates/napl-sync-api/src/openapi.rs"
     lines:
-      - 190
-      - 190
+      - 206
+      - 206
     note: "the document lists 413 among the answers of minting a grant"
   - promptLines:
-      - 55
-      - 55
+      - 67
+      - 67
     file: "crates/napl-sync-api/src/maintenance.rs"
     lines:
       - 107
       - 122
     note: "a grant that provision prints has the root operator:<project>, stored with it"
   - promptLines:
-      - 57
-      - 57
+      - 69
+      - 69
     file: "crates/napl-sync-api/src/device.rs"
     lines:
       - 416
       - 430
     note: "the sign-ins of a name limited to an org end by deleting the one standing they stand on"
   - promptLines:
-      - 59
-      - 59
+      - 71
+      - 71
     file: "crates/napl-sync-api/src/locks.rs"
     lines:
       - 130
       - 143
     note: "going into a name takes its lock shared and starts the transaction's time"
   - promptLines:
-      - 61
-      - 61
+      - 73
+      - 73
     file: "crates/napl-sync-api/src/locks.rs"
     lines:
       - 215
       - 227
     note: "the first part takes the access away and commits, the second waits on the same connection, and if it cannot the answer says the access has ended"
   - promptLines:
-      - 61
-      - 61
+      - 73
+      - 73
     file: "crates/napl-sync-api/src/locks.rs"
     lines:
       - 153
       - 204
     note: "the second part reads which transactions are in the name now and waits until each is over, in no queue"
   - promptLines:
-      - 61
-      - 61
+      - 73
+      - 73
     file: "crates/napl-sync-api/src/wire.rs"
     lines:
-      - 199
-      - 205
+      - 269
+      - 275
     note: "the answer of a failed second part is unavailable and says that the access has ended"
   - promptLines:
-      - 61
-      - 61
+      - 73
+      - 73
     file: "crates/napl-sync-api/src/web/session.rs"
     lines:
       - 172
       - 187
     note: "a browser that signs out deletes its own row and leaves the name to wait for"
   - promptLines:
-      - 61
-      - 61
+      - 73
+      - 73
     file: "crates/napl-sync-api/src/device.rs"
     lines:
       - 384
       - 406
     note: "the reuse of a refresh token answers once what was in flight in the name is over"
   - promptLines:
-      - 65
-      - 65
+      - 77
+      - 77
     file: "crates/napl-sync-api/src/locks.rs"
     lines:
       - 85
       - 96
     note: "whoever ends no access waits at the project's door before its row, and an ending goes past the door"
   - promptLines:
-      - 67
-      - 67
+      - 79
+      - 79
     file: "crates/napl-sync-api/src/device.rs"
     lines:
       - 119
       - 144
     note: "an approved sign-in stands on the approver's, a standing that is there is read and not locked, and none is made while the name is being erased"
   - promptLines:
-      - 67
-      - 67
+      - 79
+      - 79
     file: "crates/napl-sync-api/src/tenancy.rs"
     lines:
-      - 137
-      - 144
+      - 142
+      - 149
     note: "after a removal is committed the service looks once more whether a membership in the org is left"
   - promptLines:
-      - 69
-      - 69
+      - 81
+      - 81
     file: "crates/napl-sync-api/src/locks.rs"
     lines:
       - 153
       - 168
     note: "an ending waits for whatever holds the number of the name, which two names may share"
   - promptLines:
-      - 83
-      - 83
+      - 95
+      - 95
     file: "crates/napl-sync-api/src/collect.rs"
     lines:
-      - 387
       - 421
+      - 437
     note: "the sweep takes expired and ended rows in no order and skips a row that somebody holds"
   - promptLines:
-      - 83
-      - 83
+      - 95
+      - 95
     file: "crates/napl-sync-api/src/maintenance.rs"
     lines:
       - 299
       - 312
     note: "a switch over all projects takes them one at a time"
   - promptLines:
-      - 115
-      - 115
+      - 127
+      - 127
     file: "crates/napl-sync-api/src/device.rs"
     lines:
       - 361
       - 368
     note: "the chain moves on only from the turn the token was made in, else it is a reuse and ends the chain"
   - promptLines:
-      - 115
-      - 115
+      - 127
+      - 127
     file: "crates/napl-sync-api/src/device.rs"
     lines:
       - 218
       - 233
     note: "a used or expired code, or one whose approval was ended, is expired-token"
   - promptLines:
-      - 115
-      - 115
+      - 127
+      - 127
     file: "crates/napl-sync-api/src/device.rs"
     lines:
       - 325
       - 342
     note: "a refresh token is judged without a lock"
   - promptLines:
-      - 121
-      - 121
+      - 133
+      - 133
     file: "crates/napl-sync-api/src/tenancy.rs"
     lines:
-      - 351
-      - 354
+      - 380
+      - 383
     note: "an owner who loses the role loses the grants they minted"
   - promptLines:
-      - 169
-      - 169
+      - 183
+      - 183
     file: "crates/napl-sync-api/src/invitation.rs"
     lines:
       - 423
       - 441
     note: "of two who accept links for one new name in one org at once the later finds it taken"
   - promptLines:
-      - 240
-      - 240
+      - 264
+      - 264
     file: "crates/napl-sync-api/src/maintenance.rs"
     lines:
       - 183
       - 207
     note: "it ends the name's sign-ins and commits, waits, makes the name owner in one transaction, and waits once more before it answers"
   - promptLines:
-      - 240
-      - 240
+      - 264
+      - 264
     file: "crates/napl-sync-api/src/erasure.rs"
     lines:
       - 278
       - 291
     note: "an erasure that is not finished holds off what would be done for the name, and is named"
   - promptLines:
-      - 244
-      - 244
+      - 268
+      - 268
     file: "crates/napl-sync-api/src/steps.rs"
     lines:
       - 50
       - 62
     note: "a row that somebody else just wrote under the same key counts as held"
   - promptLines:
-      - 244
-      - 244
+      - 268
+      - 268
     file: "crates/napl-sync-api/src/steps.rs"
     lines:
       - 77
       - 88
     note: "a lot is what fits its weight, and at least one item"
   - promptLines:
-      - 244
-      - 244
+      - 268
+      - 268
     file: "crates/napl-sync-api/src/steps.rs"
     lines:
       - 187
       - 194
     note: "a try after the database closed the connection opens a new one"
   - promptLines:
-      - 244
-      - 244
+      - 268
+      - 268
     file: "crates/napl-sync-api/src/steps.rs"
     lines:
       - 277
       - 283
     note: "what a lot takes however small it is does not count toward its size"
   - promptLines:
-      - 252
-      - 252
+      - 276
+      - 276
     file: "crates/napl-sync-api/src/erasure.rs"
     lines:
       - 336
       - 354
     note: "it waits for what is in flight, ends what that made, waits once more if there was anything, and notes the last audit row"
   - promptLines:
-      - 253
-      - 253
+      - 277
+      - 277
     file: "crates/napl-sync-api/src/erasure.rs"
     lines:
       - 115
       - 131
     note: "memberships come first, and a membership given anew where the tombstone is a member already is deleted"
   - promptLines:
-      - 253
-      - 253
+      - 277
+      - 277
     file: "crates/napl-sync-api/src/erasure.rs"
     lines:
       - 47
       - 69
     note: "a row is found again by a key that no change of the row alters"
   - promptLines:
-      - 253
-      - 253
+      - 277
+      - 277
     file: "crates/napl-sync-api/src/erasure.rs"
     lines:
       - 356
       - 371
     note: "the first lot in a project writes its erase audit row, once for each erasure"
   - promptLines:
-      - 256
-      - 256
+      - 280
+      - 280
     file: "crates/napl-sync-api/src/collect.rs"
     lines:
-      - 441
-      - 443
+      - 453
+      - 455
     note: "gc names every erasure that is not finished on standard error"
   - promptLines:
-      - 256
-      - 256
+      - 280
+      - 280
     file: "crates/napl-sync-api/src/erasure.rs"
     lines:
       - 578
       - 580
     note: "one erasure runs at a time"
   - promptLines:
-      - 262
-      - 262
+      - 286
+      - 286
     file: "crates/napl-sync-api/src/collect.rs"
     lines:
-      - 241
-      - 251
+      - 249
+      - 259
     note: "an object whose mark was cleared meanwhile is not deleted"
   - promptLines:
-      - 994
-      - 994
+      - 1206
+      - 1206
     file: "crates/napl-sync-api/src/client_age.rs"
     lines:
       - 10
       - 30
     note: "more than 180 days after the release day it adds Deprecation with the Unix seconds of day 180 and the Link, and otherwise nothing"
   - promptLines:
-      - 994
-      - 994
+      - 1206
+      - 1206
     file: "crates/napl-sync-api/src/client_age.rs"
     lines:
       - 32
       - 64
     note: "only napl-sync/<version>; released=<date> with a calendar date in that form gives a release day"
   - promptLines:
-      - 994
-      - 994
+      - 1206
+      - 1206
     file: "crates/napl-sync-api/src/server.rs"
     lines:
-      - 1604
-      - 1611
+      - 1983
+      - 1994
     note: "every finished answer, refusals and pages included, is announced on once, before it is logged"
   - promptLines:
-      - 994
-      - 994
+      - 1206
+      - 1206
     file: "crates/napl-sync-api/src/openapi.rs"
     lines:
-      - 383
-      - 416
+      - 410
+      - 443
     note: "the document names the request header on every operation and the two answer headers on every answer"
   - promptLines:
-      - 61
-      - 61
+      - 73
+      - 73
     file: "crates/napl-sync-api/src/web/mod.rs"
     lines:
-      - 302
-      - 320
+      - 308
+      - 326
     note: "a browser's sign-out is an ending: its first part commits and then what is in flight in the name is waited for, before the answer"
   - promptLines:
-      - 39
-      - 39
+      - 51
+      - 51
     file: "crates/napl-sync-api/src/db.rs"
     lines:
-      - 93
-      - 98
+      - 97
+      - 102
     note: "a connection given up is closed without a word and another may be opened for it"
   - promptLines:
-      - 39
-      - 39
+      - 51
+      - 51
     file: "crates/napl-sync-api/src/db.rs"
     lines:
-      - 415
-      - 418
+      - 451
+      - 454
     note: "the connections of endings and the one for asking are all opened ahead of any request"
   - promptLines:
-      - 39
-      - 39
+      - 51
+      - 51
     file: "crates/napl-sync-api/src/main.rs"
     lines:
-      - 136
-      - 140
+      - 141
+      - 145
     note: "serve opens the connections of endings before it listens"
   - promptLines:
-      - 41
-      - 41
+      - 53
+      - 53
     file: "crates/napl-sync-api/src/db.rs"
     lines:
-      - 100
-      - 119
+      - 104
+      - 123
     note: "a dropped connection stays taken until an empty query sent after it is answered, 3 s at most, and is closed otherwise"
   - promptLines:
-      - 43
-      - 43
+      - 55
+      - 55
     file: "crates/napl-sync-api/src/endings.rs"
     lines:
-      - 298
-      - 349
+      - 327
+      - 378
     note: "who_asks is asked for a list of hashes and each answer is put with its hash, a hash without a row stays nothing"
   - promptLines:
-      - 61
-      - 61
+      - 73
+      - 73
     file: "crates/napl-sync-api/src/locks.rs"
     lines:
       - 153
       - 168
     note: "the transactions in a name are read without those that have no process"
   - promptLines:
-      - 61
-      - 61
+      - 73
+      - 73
     file: "crates/napl-sync-api/src/tenancy.rs"
     lines:
-      - 608
-      - 626
-    note: "a project token that revokes itself is deleted and committed, and its root is the name to wait for"
+      - 637
+      - 660
+    note: "a project token that revokes itself is deleted with its branch and committed, and its root is the name to wait for"
   - promptLines:
-      - 83
-      - 83
+      - 95
+      - 95
     file: "crates/napl-sync-api/src/steps.rs"
     lines:
       - 253
       - 261
     note: "the erasure waits for whoever is adding a member of the name"
   - promptLines:
-      - 87
-      - 87
+      - 99
+      - 99
     file: "crates/napl-sync-api/src/endings.rs"
     lines:
-      - 383
-      - 403
+      - 412
+      - 432
     note: "endings have their own asking channel, lines, connections and threads, apart from other requests"
   - promptLines:
-      - 89
-      - 89
+      - 101
+      - 101
     file: "crates/napl-sync-api/src/endings.rs"
     lines:
-      - 351
-      - 381
+      - 380
+      - 410
     note: "one task asks for up to 500 waiting requests in one statement, drops those whose client is gone and asks again on a new connection when the database says nothing"
   - promptLines:
-      - 89
-      - 89
+      - 101
+      - 101
     file: "crates/napl-sync-api/src/endings.rs"
     lines:
-      - 284
-      - 296
+      - 313
+      - 325
     note: "a connection over which the database says nothing for the silent time is closed"
   - promptLines:
-      - 89
-      - 89
+      - 101
+      - 101
     file: "crates/napl-sync-api/src/endings.rs"
     lines:
-      - 413
-      - 438
+      - 442
+      - 467
     note: "a request waits at most 5 s to be told who asks, then the answer is unavailable"
   - promptLines:
-      - 89
-      - 89
+      - 101
+      - 101
     file: "crates/napl-sync-api/src/endings.rs"
     lines:
       - 16
       - 17
     note: "at most 4,096 further questions wait in the list"
   - promptLines:
-      - 89
-      - 89
+      - 101
+      - 101
     file: "crates/napl-sync-api/src/endings.rs"
     lines:
-      - 76
-      - 102
+      - 79
+      - 105
     note: "the caller is made from what the statement found, and one let in by nothing is refused"
   - promptLines:
-      - 89
-      - 89
+      - 101
+      - 101
     file: "crates/napl-sync-api/src/endings.rs"
     lines:
-      - 104
       - 107
+      - 110
     note: "a used refresh token is a reuse only while its chain still knows it"
   - promptLines:
-      - 89
-      - 89
+      - 101
+      - 101
     file: "crates/napl-sync-api/src/server.rs"
     lines:
-      - 1201
-      - 1218
+      - 1470
+      - 1487
     note: "a used refresh token goes the way of endings, an ordinary refresh the way of everybody else"
   - promptLines:
-      - 89
-      - 89
+      - 101
+      - 101
     file: "crates/napl-sync-api/src/server.rs"
     lines:
-      - 1397
-      - 1423
+      - 1670
+      - 1697
     note: "a member change or removal asks who_asks first, and a change of somebody who is no member goes the way of everybody else"
   - promptLines:
-      - 91
-      - 91
+      - 103
+      - 103
     file: "crates/napl-sync-api/src/endings.rs"
     lines:
-      - 109
-      - 120
-    note: "a removal or change of a member waits in the line of the person with two turns or of the grant with one, by name and limit"
+      - 112
+      - 129
+    note: "a removal or change of a member waits in the line of the person with two turns or of the grant with one, by name and limit, and behind it in the line of the org with four turns and no end"
   - promptLines:
-      - 91
-      - 91
+      - 103
+      - 103
     file: "crates/napl-sync-api/src/endings.rs"
     lines:
-      - 122
-      - 138
+      - 131
+      - 147
     note: "what ends the thing it came with waits in the line of sign-ins, browsers, first tokens or made tokens, and then takes turns with the others, two at once"
   - promptLines:
-      - 93
-      - 93
+      - 105
+      - 105
     file: "crates/napl-sync-api/src/endings.rs"
     lines:
-      - 440
-      - 467
-    note: "whoever asks for the end of what is already under way joins it and gets its answer, and only the first keeps its connection"
+      - 469
+      - 496
+    note: "whoever asks for the end of what is already under way joins it and gets its answer, and only the first's connection can be kept"
   - promptLines:
-      - 93
-      - 93
+      - 105
+      - 105
     file: "crates/napl-sync-api/src/endings.rs"
     lines:
-      - 140
-      - 148
+      - 165
+      - 173
     note: "a sign-out and a reuse are one thing per chain, a browser and a grant one per hash"
   - promptLines:
-      - 93
-      - 93
+      - 105
+      - 105
     file: "crates/napl-sync-api/src/endings.rs"
     lines:
-      - 259
-      - 282
+      - 288
+      - 311
     note: "at most 500 join one ending, and one more is refused"
   - promptLines:
-      - 93
-      - 93
+      - 105
+      - 105
     file: "crates/napl-sync-api/src/endings.rs"
     lines:
-      - 236
-      - 257
+      - 265
+      - 286
     note: "an ending that is over takes its entry once, so one begun anew keeps its own"
   - promptLines:
-      - 95
-      - 95
+      - 107
+      - 107
     file: "crates/napl-sync-api/src/endings.rs"
     lines:
-      - 196
-      - 208
+      - 225
+      - 237
     note: "an ending waits through its lines at most 10 s in all"
   - promptLines:
-      - 95
-      - 95
+      - 107
+      - 107
     file: "crates/napl-sync-api/src/endings.rs"
     lines:
-      - 210
-      - 232
-    note: "at most 50 are in a line, and one more is unavailable"
+      - 239
+      - 261
+    note: "a line holds as many as it is given, 50 in a line of a name, and one more is unavailable"
   - promptLines:
-      - 97
-      - 97
+      - 109
+      - 109
     file: "crates/napl-sync-api/src/endings.rs"
     lines:
-      - 28
-      - 41
+      - 31
+      - 44
     note: "endings run on two threads of their own"
   - promptLines:
-      - 97
-      - 97
+      - 109
+      - 109
     file: "crates/napl-sync-api/src/locks.rs"
     lines:
       - 197
       - 204
     note: "the first part of an ending is given 4.5 s in all"
   - promptLines:
-      - 97
-      - 97
+      - 109
+      - 109
     file: "crates/napl-sync-api/src/endings.rs"
     lines:
-      - 469
-      - 487
+      - 498
+      - 518
     note: "a member ending takes its turn, then runs as a task of its own that goes on when the client hangs up"
   - promptLines:
-      - 97
-      - 97
+      - 109
+      - 109
     file: "crates/napl-sync-api/src/server.rs"
     lines:
-      - 1507
-      - 1516
+      - 1766
+      - 1775
     note: "only in token mode do member changes go the way of endings"
   - promptLines:
-      - 101
-      - 101
+      - 113
+      - 113
     file: "crates/napl-sync-api/src/listener.rs"
     lines:
-      - 389
-      - 412
+      - 496
+      - 519
     note: "the limit of open files is raised and the places are 4,096 or fewer, with files left over for the database, the bucket, evaluations and closing connections"
   - promptLines:
-      - 101
-      - 101
+      - 113
+      - 113
     file: "crates/napl-sync-api/src/listener.rs"
     lines:
-      - 158
-      - 175
-    note: "one more than the places closes the connection idle for longest"
+      - 206
+      - 223
+    note: "one more than the places closes the first connection in the order of closing, and another when it takes too long"
   - promptLines:
-      - 101
-      - 101
+      - 113
+      - 113
     file: "crates/napl-sync-api/src/listener.rs"
     lines:
-      - 449
-      - 467
+      - 557
+      - 575
     note: "every accepted connection gets a place, room is made for it and it is idle from then"
   - promptLines:
-      - 101
-      - 101
+      - 113
+      - 113
     file: "crates/napl-sync-api/src/server.rs"
     lines:
-      - 1460
-      - 1473
-    note: "the server tells the connection when a request begins on it and when it is answered"
+      - 1969
+      - 1973
+    note: "the server tells the connection when a request begins on it"
   - promptLines:
-      - 103
-      - 103
+      - 115
+      - 115
     file: "crates/napl-sync-api/src/server.rs"
     lines:
-      - 1544
-      - 1563
+      - 1894
+      - 1913
     note: "a connection whose caller is let in to a project is at work"
   - promptLines:
-      - 103
-      - 103
+      - 115
+      - 115
     file: "crates/napl-sync-api/src/server.rs"
     lines:
-      - 1524
-      - 1528
+      - 1783
+      - 1787
     note: "the event feed and the query are at work as long as they may wait"
   - promptLines:
-      - 103
-      - 103
+      - 115
+      - 115
     file: "crates/napl-sync-api/src/web/mod.rs"
     lines:
-      - 322
-      - 333
+      - 328
+      - 339
     note: "a page of a signed-in browser is at work as long as a query may take"
   - promptLines:
-      - 103
-      - 103
+      - 115
+      - 115
     file: "crates/napl-sync-api/src/listener.rs"
     lines:
-      - 99
-      - 128
+      - 137
+      - 167
     note: "at most 64 connections of one name and limit and half of the places are at work, more are idle"
   - promptLines:
-      - 103
-      - 103
+      - 115
+      - 115
     file: "crates/napl-sync-api/src/listener.rs"
     lines:
-      - 223
-      - 249
+      - 294
+      - 325
     note: "the answer keeps a connection at work, and 4 KiB through it make it so for 5 s more"
   - promptLines:
-      - 103
-      - 103
+      - 115
+      - 115
     file: "crates/napl-sync-api/src/listener.rs"
     lines:
-      - 323
-      - 346
+      - 424
+      - 447
     note: "a connection closed for a new one reads as if the client had gone"
   - promptLines:
-      - 103
-      - 103
+      - 115
+      - 115
     file: "crates/napl-sync-api/src/listener.rs"
     lines:
-      - 426
-      - 442
+      - 534
+      - 550
     note: "the system keeps up to 4,096 connections that wait to be accepted"
   - promptLines:
-      - 109
-      - 109
+      - 121
+      - 121
     file: "crates/napl-sync-api/src/auth.rs"
     lines:
       - 93
       - 103
     note: "what is kept for a name is kept under the name, a space and the org, or the name alone without a limit"
   - promptLines:
-      - 109
-      - 109
+      - 121
+      - 121
     file: "crates/napl-sync-api/src/auth.rs"
     lines:
-      - 438
-      - 443
+      - 440
+      - 445
     note: "the caller of a grant carries the org of the grant as its limit"
   - promptLines:
-      - 177
-      - 177
+      - 191
+      - 191
     file: "crates/napl-sync-api/src/server.rs"
     lines:
-      - 1258
-      - 1270
+      - 1527
+      - 1539
     note: "approving a code and making a web link read at most 16 KiB before they look at who calls"
   - promptLines:
-      - 177
-      - 177
+      - 191
+      - 191
     file: "crates/napl-sync-api/src/server.rs"
     lines:
-      - 1517
-      - 1522
+      - 1776
+      - 1781
     note: "objects:missing that does not say it is short is asked who it is before its body is read"
   - promptLines:
-      - 177
-      - 177
+      - 191
+      - 191
     file: "crates/napl-sync-api/src/server.rs"
     lines:
-      - 1424
-      - 1429
+      - 1698
+      - 1703
     note: "the change of a member is read up to 16 KiB"
   - promptLines:
-      - 177
-      - 177
+      - 191
+      - 191
     file: "crates/napl-sync-api/src/openapi.rs"
     lines:
       - 88
       - 108
     note: "the routes that read a body before the caller is known list 413"
   - promptLines:
-      - 208
-      - 208
+      - 228
+      - 228
     file: "crates/napl-sync-api/src/web/session.rs"
     lines:
       - 32
       - 33
     note: "web links are counted under a lock of the name and limit"
   - promptLines:
-      - 254
-      - 254
+      - 278
+      - 278
     file: "crates/napl-sync-api/src/erasure.rs"
     lines:
       - 494
       - 508
     note: "the principal and org_people rows of a name are written again for whoever is a member"
   - promptLines:
-      - 103
-      - 103
+      - 115
+      - 115
     file: "crates/napl-sync-api/src/listener.rs"
     lines:
-      - 61
-      - 63
-    note: "among those that may be closed the one idle for longest comes first, and whoever is at work after everybody idle"
+      - 62
+      - 65
+    note: "closed first are connections refused twice or waiting their turn, each time the one idle for longest, and whoever is at work comes after everybody idle"
+  - promptLines:
+      - 115
+      - 115
+    file: "crates/napl-sync-api/src/listener.rs"
+    lines:
+      - 123
+      - 135
+    note: "a connection that is kept is taken out of those that may be closed if there is room among the kept, which is what an ending does to its own"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-sync-api/src/wire.rs"
+    lines:
+      - 7
+      - 9
+    note: "a batch is at most 256 objects and 16842752 bytes"
+  - promptLines:
+      - 11
+      - 11
+    file: "crates/napl-sync-api/src/wire.rs"
+    lines:
+      - 405
+      - 425
+    note: "parse_batch takes the body of a batch apart"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-sync-api/src/wire.rs"
+    lines:
+      - 174
+      - 183
+    note: "the answer names the kind only when the store knows it and else says unknown"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-sync-api/src/envelope.rs"
+    lines:
+      - 117
+      - 121
+    note: "the kind is read from a napl-store header, however many words it has"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-sync-api/src/envelope.rs"
+    lines:
+      - 1032
+      - 1040
+    note: "a header kind outside the allowlist is refused first, then the name, then a payload that is no JSON object under a kind without free text"
+  - promptLines:
+      - 19
+      - 19
+    file: "crates/napl-sync-api/src/envelope.rs"
+    lines:
+      - 1050
+      - 1052
+    note: "a member the kind does not name is member-not-syncable"
+  - promptLines:
+      - 21
+      - 21
+    file: "crates/napl-sync-api/src/envelope.rs"
+    lines:
+      - 421
+      - 437
+    note: "the members a proposal may hold, claimFiles and claimLines among them"
+  - promptLines:
+      - 27
+      - 27
+    file: "crates/napl-sync-api/src/server.rs"
+    lines:
+      - 47
+      - 53
+    note: "the refusals that only an object of a never-sent class gets"
+  - promptLines:
+      - 27
+      - 27
+    file: "crates/napl-sync-api/src/server.rs"
+    lines:
+      - 1247
+      - 1264
+    note: "whether a refused swap or policy is of a never-sent class: an unknown field, a ref name, a secret and the rest"
+  - promptLines:
+      - 29
+      - 29
+    file: "crates/napl-sync-api/src/server.rs"
+    lines:
+      - 1000
+      - 1004
+    note: "an object refused for what is no never-sent class is still scanned, so a secret answers"
+  - promptLines:
+      - 29
+      - 29
+    file: "crates/napl-sync-api/src/server.rs"
+    lines:
+      - 1162
+      - 1174
+    note: "a ref name is scanned with the reason and the record paths before it is judged as a name"
+  - promptLines:
+      - 31
+      - 31
+    file: "crates/napl-sync-api/src/server.rs"
+    lines:
+      - 530
+      - 580
+    note: "one audit row ingress.refused with outcome and name as target and the length sent as after"
+  - promptLines:
+      - 31
+      - 31
+    file: "crates/napl-sync-api/src/server.rs"
+    lines:
+      - 1267
+      - 1300
+    note: "a row of a swap or policy that cannot be written leaves the refusal and writes a line to standard error"
+  - promptLines:
+      - 33
+      - 33
+    file: "crates/napl-sync-api/src/envelope.rs"
+    lines:
+      - 167
+      - 199
+    note: "an object where the schema names a scalar is unknown and a list is looked into"
+  - promptLines:
+      - 33
+      - 33
+    file: "crates/napl-sync-api/src/envelope.rs"
+    lines:
+      - 463
+      - 471
+    note: "a strict napl-store type is asked one member name at a time"
+  - promptLines:
+      - 33
+      - 33
+    file: "crates/napl-sync-api/src/envelope.rs"
+    lines:
+      - 254
+      - 318
+    note: "the compiled shapes are what the writers of napl write when every field is given, with claims, coverage and satisfies"
+  - promptLines:
+      - 33
+      - 33
+    file: "crates/napl-sync-api/src/envelope.rs"
+    lines:
+      - 583
+      - 612
+    note: "the members of a policy are asked of its parser"
+  - promptLines:
+      - 35
+      - 35
+    file: "crates/napl-sync-api/src/cas.rs"
+    lines:
+      - 43
+      - 85
+    note: "a blob is code when a tree names it as a file and nothing names it in another role; the stored ones are looked for by name"
+  - promptLines:
+      - 35
+      - 35
+    file: "crates/napl-sync-api/src/cas.rs"
+    lines:
+      - 298
+      - 313
+    note: "an empty blob and one a ref keeps as its policy are no code"
+  - promptLines:
+      - 35
+      - 35
+    file: "crates/napl-sync-api/src/cas.rs"
+    lines:
+      - 352
+      - 397
+    note: "a compare-and-swap judges the stored blobs its trees, closure and promised name, and its row carries their size"
+  - promptLines:
+      - 35
+      - 35
+    file: "crates/napl-sync-api/src/cas.rs"
+    lines:
+      - 316
+      - 350
+    note: "the byte count is locked and the blobs that are still code lose their rows"
+  - promptLines:
+      - 35
+      - 35
+    file: "crates/napl-sync-api/src/server.rs"
+    lines:
+      - 651
+      - 659
+    note: "a code blob is refused at the upload"
+  - promptLines:
+      - 35
+      - 35
+    file: "crates/napl-sync-api/src/envelope.rs"
+    lines:
+      - 148
+      - 153
+    note: "at the upload bytes that napl reads as a prompt are let through"
+  - promptLines:
+      - 39
+      - 39
+    file: "crates/napl-sync-api/src/s3.rs"
+    lines:
+      - 88
+      - 108
+    note: "a request without an answer is sent once more within the same 10 seconds, and no error names the signed address"
+  - promptLines:
+      - 39
+      - 39
+    file: "crates/napl-sync-api/src/s3.rs"
+    lines:
+      - 139
+      - 147
+    note: "a put has If-None-Match and a precondition answer is Exists"
+  - promptLines:
+      - 43
+      - 43
+    file: "crates/napl-sync-api/src/server.rs"
+    lines:
+      - 1214
+      - 1229
+    note: "the body of an owner policy is scanned before it is judged"
+  - promptLines:
+      - 51
+      - 51
+    file: "crates/napl-sync-api/src/db.rs"
+    lines:
+      - 181
+      - 207
+    note: "a new connection has the limit of whoever waits, and one not taken in 30 seconds says so"
+  - promptLines:
+      - 51
+      - 51
+    file: "crates/napl-sync-api/src/db.rs"
+    lines:
+      - 279
+      - 290
+    note: "the connections of a pool are opened side by side with 30 seconds each"
+  - promptLines:
+      - 51
+      - 51
+    file: "crates/napl-sync-api/src/db.rs"
+    lines:
+      - 413
+      - 420
+    note: "unattended gives the same database with the 30 second limit for new connections"
+  - promptLines:
+      - 51
+      - 51
+    file: "crates/napl-sync-api/src/db.rs"
+    lines:
+      - 490
+      - 507
+    note: "migrate counts the 30 seconds over all its tries"
+  - promptLines:
+      - 298
+      - 298
+    file: "crates/napl-sync-api/src/main.rs"
+    lines:
+      - 69
+      - 72
+    note: "an operator command has the 30 second limit"
   - promptLines:
       - 103
       - 103
+    file: "crates/napl-sync-api/src/endings.rs"
+    lines:
+      - 149
+      - 163
+    note: "a kept connection counts for the org of the project, for the org of a limited sign-in or grant, or for the name alone"
+  - promptLines:
+      - 103
+      - 103
+    file: "crates/napl-sync-api/src/endings.rs"
+    lines:
+      - 509
+      - 512
+    note: "a removal keeps its connection only once it has its turn"
+  - promptLines:
+      - 113
+      - 113
     file: "crates/napl-sync-api/src/listener.rs"
     lines:
+      - 38
+      - 42
+    note: "two refused requests in a row put a connection first and one makes it wait on a full server"
+  - promptLines:
+      - 113
+      - 113
+    file: "crates/napl-sync-api/src/listener.rs"
+    lines:
+      - 101
+      - 104
+    note: "a connection refused twice or waiting is not spared"
+  - promptLines:
+      - 113
+      - 113
+    file: "crates/napl-sync-api/src/listener.rs"
+    lines:
+      - 254
+      - 266
+    note: "while no place is left a connection whose last request was refused waits its turn"
+  - promptLines:
+      - 113
+      - 113
+    file: "crates/napl-sync-api/src/listener.rs"
+    lines:
+      - 295
+      - 309
+    note: "requests answered 400 or above by somebody not let in are counted in a row"
+  - promptLines:
+      - 113
+      - 113
+    file: "crates/napl-sync-api/src/server.rs"
+    lines:
+      - 54
+      - 58
+    note: "sixty-four crowding requests have a turn at a time"
+  - promptLines:
+      - 113
+      - 113
+    file: "crates/napl-sync-api/src/server.rs"
+    lines:
+      - 1969
+      - 1973
+    note: "a crowding request waits for its turn before it is answered"
+  - promptLines:
+      - 113
+      - 113
+    file: "crates/napl-sync-api/src/listener.rs"
+    lines:
+      - 385
+      - 388
+    note: "the turn is given back once the caller is known and let in"
+  - promptLines:
+      - 113
+      - 113
+    file: "crates/napl-sync-api/src/server.rs"
+    lines:
+      - 1989
+      - 1992
+    note: "the server tells the connection that its request is answered and whether it was refused"
+  - promptLines:
+      - 115
+      - 115
+    file: "crates/napl-sync-api/src/listener.rs"
+    lines:
+      - 32
+      - 49
+    note: "of all places an eighth may be kept and of those a sixty-fourth for one, at least 4 each"
+  - promptLines:
+      - 115
+      - 115
+    file: "crates/napl-sync-api/src/listener.rs"
+    lines:
+      - 464
+      - 472
+    note: "a connection told to close cannot be flushed, which hyper does when woken"
+  - promptLines:
+      - 115
+      - 115
+    file: "crates/napl-sync-api/src/listener.rs"
+    lines:
+      - 333
+      - 344
+    note: "a closed connection gives its place back at once"
+  - promptLines:
+      - 133
+      - 133
+    file: "crates/napl-sync-api/src/tenancy.rs"
+    lines:
+      - 211
+      - 234
+    note: "a grant made with a grant carries the branches before it, at most 100 in a row"
+  - promptLines:
+      - 133
+      - 133
+    file: "crates/napl-sync-api/src/auth.rs"
+    lines:
+      - 348
+      - 350
+    note: "a grant lives only while each branch before it is there"
+  - promptLines:
+      - 133
+      - 133
+    file: "crates/napl-sync-api/src/tenancy.rs"
+    lines:
+      - 636
+      - 660
+    note: "revoking a grant deletes it and its branch, two rows"
+  - promptLines:
+      - 155
+      - 155
+    file: "crates/napl-sync-api/src/cas.rs"
+    lines:
+      - 701
+      - 703
+    note: "presence, then code, then the promised rules"
+  - promptLines:
+      - 159
+      - 159
+    file: "crates/napl-sync-api/src/cas.rs"
+    lines:
+      - 19
+      - 41
+    note: "each name of a walk is looked up alone and the project of an edge is a sub-select"
+  - promptLines:
+      - 159
+      - 159
+    file: "crates/napl-sync-api/src/cas.rs"
+    lines:
+      - 183
+      - 189
+    note: "a transaction that asks reads no table through where an index can answer"
+  - promptLines:
+      - 159
+      - 159
+    file: "crates/napl-sync-api/src/cas.rs"
+    lines:
+      - 64
+      - 81
+    note: "with nothing complete yet the code rule goes over the stored blobs"
+  - promptLines:
+      - 159
+      - 159
+    file: "crates/napl-sync-api/src/landing.rs"
+    lines:
+      - 27
+      - 61
+    note: "the approvals a history spends are looked up name by name"
+  - promptLines:
+      - 159
+      - 159
+    file: "crates/napl-sync-api/src/query.rs"
+    lines:
+      - 92
+      - 134
+    note: "the closure of a read, its records and the landed proposals are looked up name by name"
+  - promptLines:
+      - 193
+      - 193
+    file: "crates/napl-sync-api/src/server.rs"
+    lines:
+      - 243
+      - 243
+    note: "POST objects is the route of a batch"
+  - promptLines:
+      - 197
+      - 197
+    file: "crates/napl-sync-api/src/server.rs"
+    lines:
+      - 980
+      - 983
+    note: "GET refs says that the server takes batches and how large"
+  - promptLines:
+      - 197
+      - 197
+    file: "crates/napl-sync-api/src/wire.rs"
+    lines:
+      - 378
+      - 403
+    note: "a part is name, length, perhaps relayed, a line feed within 100 bytes and then the bytes"
+  - promptLines:
+      - 197
+      - 197
+    file: "crates/napl-sync-api/src/server.rs"
+    lines:
+      - 947
+      - 960
+    note: "the whole body is read and taken apart first; a query is usage and too long a body resource-limit"
+  - promptLines:
+      - 199
+      - 199
+    file: "crates/napl-sync-api/src/server.rs"
+    lines:
+      - 934
+      - 945
+    note: "before each object the caller and the hold are asked again, and one over the size limit is resource-limit"
+  - promptLines:
+      - 199
+      - 199
+    file: "crates/napl-sync-api/src/server.rs"
+    lines:
+      - 961
+      - 977
+    note: "objects are taken one after the other, none begun after 60 seconds, and answered in order with 200"
+  - promptLines:
+      - 201
+      - 201
+    file: "crates/napl-sync-api/src/server.rs"
+    lines:
+      - 1816
+      - 1854
+    note: "a task a client leaves goes on while there is one of 64 turns and is else ended"
+  - promptLines:
+      - 201
+      - 201
+    file: "crates/napl-sync-api/src/server.rs"
+    lines:
+      - 1866
+      - 1891
+    note: "an upload is answered on a task of its own from before the caller is asked for"
+  - promptLines:
+      - 201
+      - 201
+    file: "crates/napl-sync-api/src/server.rs"
+    lines:
+      - 1031
+      - 1035
+    note: "nothing new is stored for a client that has gone"
+  - promptLines:
       - 203
-      - 208
-    note: "a connection that is kept is taken out of those that may be closed, which is what an ending does to its own"
+      - 203
+    file: "crates/napl-sync-api/src/server.rs"
+    lines:
+      - 1941
+      - 1959
+    note: "a thread of its own writes the log lines, at most 8192 waiting"
+  - promptLines:
+      - 207
+      - 207
+    file: "crates/napl-sync-api/src/web/mod.rs"
+    lines:
+      - 163
+      - 163
+    note: "a page that takes no query place in time says retry-after"
+  - promptLines:
+      - 207
+      - 207
+    file: "crates/napl-sync-api/src/web/mod.rs"
+    lines:
+      - 108
+      - 110
+    note: "the 503 page carries the retry-after header"
+  - promptLines:
+      - 209
+      - 209
+    file: "crates/napl-sync-api/src/web/mod.rs"
+    lines:
+      - 373
+      - 385
+    note: "the spec page is built away from the threads that serve requests"
+  - promptLines:
+      - 209
+      - 209
+    file: "crates/napl-sync-api/src/web/pages.rs"
+    lines:
+      - 170
+      - 187
+    note: "sections of one name are told apart without trying every number below"
+  - promptLines:
+      - 209
+      - 209
+    file: "crates/napl-sync-api/src/web/blocks.rs"
+    lines:
+      - 82
+      - 84
+    note: "a docs fence holds no further docs fence"
+  - promptLines:
+      - 242
+      - 242
+    file: "crates/napl-sync-api/src/query.rs"
+    lines:
+      - 1060
+      - 1086
+    note: "pending reasons are read under the names the states have in the store"
+  - promptLines:
+      - 244
+      - 244
+    file: "crates/napl-sync-api/src/query.rs"
+    lines:
+      - 34
+      - 91
+    note: "four places, two of them for one org, waited for at most 5 seconds, the share of the org taken first"
+  - promptLines:
+      - 250
+      - 250
+    file: "crates/napl-sync-api/src/merge.rs"
+    lines:
+      - 707
+      - 713
+    note: "the anchors of a prompt are those napl outline reads"
+  - promptLines:
+      - 250
+      - 250
+    file: "crates/napl-sync-api/src/merge.rs"
+    lines:
+      - 741
+      - 743
+    note: "a section is gone when the target has no section of its anchor, the whole name"
+  - promptLines:
+      - 256
+      - 256
+    file: "crates/napl-sync-api/src/merge.rs"
+    lines:
+      - 51
+      - 66
+    note: "the org, project and version a preview is owed up to are written as a row"
+  - promptLines:
+      - 256
+      - 256
+    file: "crates/napl-sync-api/src/cas.rs"
+    lines:
+      - 888
+      - 888
+    note: "the transaction that moves a ref for a client writes that a preview is owed"
+  - promptLines:
+      - 256
+      - 256
+    file: "crates/napl-sync-api/src/merge.rs"
+    lines:
+      - 297
+      - 312
+    note: "the claim is an advisory lock that is tried and never waited for"
+  - promptLines:
+      - 256
+      - 256
+    file: "crates/napl-sync-api/src/merge.rs"
+    lines:
+      - 313
+      - 348
+    note: "under the claim the preview is made in 30 seconds and the row goes only while its version is the same"
+  - promptLines:
+      - 256
+      - 256
+    file: "crates/napl-sync-api/src/merge.rs"
+    lines:
+      - 350
+      - 371
+    note: "the version and the refs are read in one statement"
+  - promptLines:
+      - 256
+      - 256
+    file: "crates/napl-sync-api/src/merge.rs"
+    lines:
+      - 143
+      - 163
+    note: "an org whose abandoned computation still runs gets no further preview"
+  - promptLines:
+      - 256
+      - 256
+    file: "crates/napl-sync-api/src/merge.rs"
+    lines:
+      - 212
+      - 234
+    note: "the claim is kept by an empty query and ended by the database after 10 seconds of silence"
+  - promptLines:
+      - 258
+      - 258
+    file: "crates/napl-sync-api/src/merge.rs"
+    lines:
+      - 178
+      - 210
+    note: "every look reads the owed projects past row-level security and skips one that just failed"
+  - promptLines:
+      - 258
+      - 258
+    file: "crates/napl-sync-api/src/merge.rs"
+    lines:
+      - 81
+      - 86
+    note: "a failed preview is tried again after 0, 1, 3, 7, 15 and then 31 looks"
+  - promptLines:
+      - 284
+      - 284
+    file: "crates/napl-sync-api/src/collect.rs"
+    lines:
+      - 19
+      - 24
+    note: "a grant goes when expired or unsupported, and a branch when no grant is or was made with it"
+  - promptLines:
+      - 256
+      - 256
+    file: "crates/napl-sync-api/src/merge.rs"
+    lines:
+      - 257
+      - 271
+    note: "what may keep a processor long runs away from the runtime"
+  - promptLines:
+      - 256
+      - 256
+    file: "crates/napl-sync-api/src/merge.rs"
+    lines:
+      - 596
+      - 596
+    note: "the transaction that holds an object name while its bytes are removed ends after the same silence"
+  - promptLines:
+      - 256
+      - 256
+    file: "crates/napl-sync-api/src/merge.rs"
+    lines:
+      - 614
+      - 614
+    note: "the transaction that holds an object name while its report is indexed ends after the same silence"
+  - promptLines:
+      - 258
+      - 258
+    file: "crates/napl-sync-api/src/merge.rs"
+    lines:
+      - 108
+      - 115
+    note: "a server previews at once what its own pushes name"
+  - promptLines:
+      - 258
+      - 258
+    file: "crates/napl-sync-api/src/merge.rs"
+    lines:
+      - 166
+      - 166
+    note: "a frozen or suspended project keeps its row without a word"
+  - promptLines:
+      - 31
+      - 31
+    file: "crates/napl-sync-api/src/server.rs"
+    lines:
+      - 923
+      - 929
+    note: "a row of an upload that cannot be written is the answer instead of the refusal"
+  - promptLines:
+      - 201
+      - 201
+    file: "crates/napl-sync-api/src/server.rs"
+    lines:
+      - 539
+      - 542
+    note: "the row of a refused swap or policy is written from owned copies that hold no body"

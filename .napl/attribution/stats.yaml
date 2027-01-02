@@ -8,45 +8,53 @@ entries:
     file: "crates/napl/src/stats.rs"
     lines:
       - 20
-      - 90
+      - 91
     note: "the module owns stats.rs and counts one ISO week, with nothing sent anywhere"
   - promptLines:
       - 9
       - 14
     file: "crates/napl/src/stats.rs"
     lines:
-      - 115
-      - 160
+      - 116
+      - 161
     note: "the week is an ISO week parsed from its export name or the current one"
   - promptLines:
       - 18
       - 24
     file: "crates/napl/src/stats.rs"
     lines:
-      - 369
-      - 406
+      - 370
+      - 407
     note: "the exported object has exactly these members, the project name or unlinked"
   - promptLines:
       - 25
       - 31
     file: "crates/napl/src/stats.rs"
     lines:
-      - 173
-      - 229
+      - 174
+      - 230
     note: "proposals are counted by outcome and by the attempt at which they first land"
   - promptLines:
       - 32
-      - 37
+      - 38
     file: "crates/napl/src/stats.rs"
     lines:
-      - 237
-      - 306
+      - 238
+      - 307
     note: "dispositions by harness and capture gaps by type"
   - promptLines:
-      - 38
-      - 62
+      - 39
+      - 63
     file: "crates/napl/src/stats.rs"
     lines:
-      - 308
-      - 367
+      - 309
+      - 368
     note: "decisions are counted by outcome and duration, and active principals"
+  - promptLines:
+      - 36
+      - 38
+    file: "crates/napl/src/stats.rs"
+    lines:
+      - 37
+      - 57
+    note: "the capture gap types counted by name, hooks-missing among them"

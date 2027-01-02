@@ -515,8 +515,9 @@ A session that has worked on a gone checkout and keeps its directory writes
 the record back, with the new `due` and whether it was `taken`, by a staged
 file renamed into place without a sync to the disk. A crash can therefore
 leave the record as it was, so that the checkout is worked on again, or
-unreadable, so that its directory is neither swept nor taken over until a
-session in a checkout at the same root writes the record again.
+unreadable, so that its directory is not taken over until a session in a
+checkout at the same root writes the record again, and is swept meanwhile
+only like one without a record, once nothing was written in it for 90 days.
 
 What a gone checkout holds is removed by the rules of Retention below and by
 the drafts' own, with the `days` of its record, 90 when it names none: its
@@ -824,9 +825,9 @@ days on, and it is empty while something due is left, so a later session
 comes back. One `session-start` looks at no more than 8 of the others, those
 looked at longest ago first, and begins no further one once the 25
 milliseconds of the gone checkouts have passed. One whose lock cannot be had,
-or that cannot be marked, takes none of the 8 places and does not count as
-begun. A hook starting in a swept folder may find its empty `segments/`
-removed under it; `writer::create` makes it again.
+or that is only to be marked and cannot be, takes none of the 8 places and
+does not count as begun. A hook starting in a swept folder may find its empty
+`segments/` removed under it; `writer::create` makes it again.
 
 ## Set aside
 

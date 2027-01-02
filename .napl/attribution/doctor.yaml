@@ -82,3 +82,19 @@ entries:
       - 897
       - 910
     note: "without a data directory the events check names the variables that would give one"
+  - promptLines:
+      - 34
+      - 36
+    file: "crates/napl/src/doctor.rs"
+    lines:
+      - 477
+      - 501
+    note: "a napl plugin is enabled where the first of the local, project and user settings that names one says so"
+  - promptLines:
+      - 25
+      - 27
+    file: "crates/napl/src/doctor.rs"
+    lines:
+      - 323
+      - 343
+    note: "the project and local hook files of each harness that the registration of its events is read from"

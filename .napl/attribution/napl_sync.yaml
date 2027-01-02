@@ -16,7 +16,7 @@ entries:
     file: "crates/napl-sync/src/app.rs"
     lines:
       - 26
-      - 795
+      - 797
     note: "the login, logout, whoami, link, push, pull, run, web, invite, token and service commands"
   - promptLines:
       - 7
@@ -79,9 +79,9 @@ entries:
       - 79
     file: "crates/napl-sync/src/remote.rs"
     lines:
-      - 12
-      - 244
-    note: "the hosted branch value is read and compared before anything is uploaded"
+      - 204
+      - 226
+    note: "the hosted refs, the upload limits and the branch's value with its records are read from the server before anything is uploaded"
   - promptLines:
       - 79
       - 79
@@ -104,7 +104,7 @@ entries:
     file: "crates/napl-sync/src/objects.rs"
     lines:
       - 11
-      - 251
+      - 273
     note: "a compiled snapshot names its objects, and each kind has its edges"
   - promptLines:
       - 85
@@ -119,44 +119,44 @@ entries:
       - 87
     file: "crates/napl-sync/src/push.rs"
     lines:
-      - 20
-      - 655
+      - 24
+      - 785
     note: "push sends the objects the hosted branch lacks, after the filter, and moves the ref"
   - promptLines:
-      - 89
-      - 95
+      - 109
+      - 115
     file: "crates/napl-sync/src/records.rs"
     lines:
       - 17
       - 352
     note: "the record files of the store go with the branch and are unioned with the local ones"
   - promptLines:
-      - 97
-      - 99
+      - 117
+      - 119
     file: "crates/napl-sync/src/proposals.rs"
     lines:
       - 15
       - 203
     note: "approved proposals that have not landed go to proposals refs, and drafts never leave the machine"
   - promptLines:
-      - 107
-      - 107
+      - 127
+      - 127
     file: "crates/napl-sync/src/pull.rs"
     lines:
       - 18
-      - 154
+      - 163
     note: "pull fetches the closure of the hosted branch into the store, checking every object and publishing children first"
   - promptLines:
-      - 109
-      - 109
+      - 129
+      - 129
     file: "crates/napl-sync/src/workspace.rs"
     lines:
       - 14
-      - 256
+      - 276
     note: "push and pull record what they saw in the sync state file"
   - promptLines:
-      - 113
-      - 113
+      - 133
+      - 133
     file: "crates/napl-sync/src/runner.rs"
     lines:
       - 8
@@ -183,8 +183,8 @@ entries:
       - 21
     file: "crates/napl-sync/src/http.rs"
     lines:
-      - 182
-      - 205
+      - 193
+      - 216
     note: "the request timeout covers the whole exchange with the body, and a longer or late answer ends as unavailable"
   - promptLines:
       - 3
@@ -239,8 +239,8 @@ entries:
       - 39
     file: "crates/napl-sync/src/remote.rs"
     lines:
-      - 62
-      - 85
+      - 164
+      - 187
     note: "the detail is the message else the detail, and a quota 413 is a refusal"
   - promptLines:
       - 45
@@ -311,8 +311,8 @@ entries:
       - 53
     file: "crates/napl-sync/src/auth.rs"
     lines:
-      - 215
-      - 251
+      - 224
+      - 260
     note: "refresh saves the held tokens before it spends the refresh token"
   - promptLines:
       - 65
@@ -327,40 +327,40 @@ entries:
       - 69
     file: "crates/napl-sync/src/auth.rs"
     lines:
-      - 216
-      - 220
+      - 225
+      - 229
     note: "a project token never refreshes"
   - promptLines:
       - 65
       - 69
     file: "crates/napl-sync/src/app.rs"
     lines:
-      - 752
-      - 757
+      - 754
+      - 759
     note: "commands that need a person are usage while the token variable is set"
   - promptLines:
-      - 103
-      - 103
+      - 123
+      - 123
     file: "crates/napl-sync/src/remote.rs"
     lines:
-      - 123
-      - 150
+      - 228
+      - 255
     note: "the report is read, checked against the hosted value and stripped of the three texts"
   - promptLines:
-      - 103
-      - 103
+      - 123
+      - 123
     file: "crates/napl-sync/src/push.rs"
     lines:
-      - 651
-      - 653
+      - 781
+      - 783
     note: "a push adds predictedConflicts when there is something to say"
   - promptLines:
-      - 103
-      - 103
+      - 123
+      - 123
     file: "crates/napl-sync/src/pull.rs"
     lines:
-      - 124
-      - 127
+      - 133
+      - 136
     note: "a pull reads the report for the hosted value"
   - promptLines:
       - 39
@@ -375,8 +375,8 @@ entries:
       - 39
     file: "crates/napl-sync/src/http.rs"
     lines:
-      - 206
-      - 216
+      - 217
+      - 227
     note: "the frozen answer is the one of 500 and above that does not end as unavailable"
   - promptLines:
       - 67
@@ -407,8 +407,8 @@ entries:
       - 67
     file: "crates/napl-sync/src/app.rs"
     lines:
-      - 708
-      - 722
+      - 710
+      - 724
     note: "run judges the link before every round"
   - promptLines:
       - 87
@@ -419,8 +419,8 @@ entries:
       - 38
     note: "the private data directory of the workspace"
   - promptLines:
-      - 113
-      - 113
+      - 133
+      - 133
     file: "crates/napl-sync/src/runner.rs"
     lines:
       - 39
@@ -447,16 +447,16 @@ entries:
       - 23
     file: "crates/napl-sync/src/auth.rs"
     lines:
-      - 258
-      - 270
+      - 267
+      - 279
     note: "a command that makes something asks once and a 503 ends it as unavailable"
   - promptLines:
       - 23
       - 23
     file: "crates/napl-sync/src/remote.rs"
     lines:
-      - 209
-      - 243
+      - 362
+      - 396
     note: "a compare-and-swap answered 503 reads the ref before it is sent again and after the last try"
   - promptLines:
       - 23
@@ -515,8 +515,8 @@ entries:
       - 135
     note: "a server that answers 503 to every try ends as unavailable"
   - promptLines:
-      - 113
-      - 113
+      - 133
+      - 133
     file: "crates/napl-sync/src/runner.rs"
     lines:
       - 91
@@ -568,23 +568,23 @@ entries:
     file: "crates/napl-sync/src/app.rs"
     lines:
       - 642
-      - 652
+      - 654
     note: "push is asked as a command that does not write the store and pull as one that does"
   - promptLines:
       - 33
       - 33
     file: "crates/napl-sync/src/app.rs"
     lines:
-      - 689
-      - 703
+      - 691
+      - 705
     note: "run reads the link and checks once that a single sign-in of its server can be read"
   - promptLines:
       - 33
       - 33
     file: "crates/napl-sync/src/app.rs"
     lines:
-      - 708
-      - 713
+      - 710
+      - 715
     note: "run asks the pin at the start of every round, and keeps the refusal of the pull for a store behind"
   - promptLines:
       - 43
@@ -663,16 +663,16 @@ entries:
       - 53
     file: "crates/napl-sync/src/auth.rs"
     lines:
-      - 221
-      - 228
+      - 230
+      - 237
     note: "a refresh takes the lock, rereads its own sign-in and adopts a token another process already refreshed"
   - promptLines:
       - 53
       - 53
     file: "crates/napl-sync/src/auth.rs"
     lines:
-      - 236
-      - 247
+      - 245
+      - 256
     note: "a refresh answered 500 or above is unavailable and ends nothing, and only a 401 marks the session ended"
   - promptLines:
       - 53
@@ -763,18 +763,578 @@ entries:
       - 342
     note: "after a login the older sign-ins of the server are judged, when there are any"
   - promptLines:
-      - 113
-      - 113
+      - 133
+      - 133
     file: "crates/napl-sync/src/runner.rs"
     lines:
       - 11
       - 13
     note: "a refusal that names the pin is not fatal, so run makes it a failed round"
   - promptLines:
-      - 113
-      - 113
+      - 133
+      - 133
     file: "crates/napl-sync/src/app.rs"
     lines:
-      - 660
-      - 672
+      - 662
+      - 674
     note: "under a pin that refuses the pull a round pushes and then fails with that refusal, carrying the push result as push"
+  - promptLines:
+      - 13
+      - 13
+    file: "crates/napl-sync/src/app.rs"
+    lines:
+      - 643
+      - 647
+    note: "push reads --dry-run and --recheck and passes both on"
+  - promptLines:
+      - 73
+      - 73
+    file: "crates/napl-sync/src/push.rs"
+    lines:
+      - 437
+      - 452
+    note: "pending proposals, landing records and decisions are scanned with the closure, and a hit stops the push before any upload"
+  - promptLines:
+      - 73
+      - 73
+    file: "crates/napl-sync/src/push.rs"
+    lines:
+      - 577
+      - 583
+    note: "decisions, landing records and proposals are held to the size limit like the closure, before the first upload"
+  - promptLines:
+      - 73
+      - 73
+    file: "crates/napl-sync/src/push.rs"
+    lines:
+      - 624
+      - 639
+    note: "the compare-and-swap of the branch is built and scanned before the first upload"
+  - promptLines:
+      - 73
+      - 73
+    file: "crates/napl-sync/src/repair.rs"
+    lines:
+      - 112
+      - 119
+    note: "what a repair sends passes the filter and the size limit before any of it is sent"
+  - promptLines:
+      - 79
+      - 79
+    file: "crates/napl-sync/src/push.rs"
+    lines:
+      - 333
+      - 346
+    note: "a hosted value that is neither the head nor an ancestor of it is settled before anything is uploaded, as behind or diverged"
+  - promptLines:
+      - 79
+      - 79
+    file: "crates/napl-sync/src/push.rs"
+    lines:
+      - 357
+      - 366
+    note: "the spec closure of the head and of the bases of pending proposals is walked"
+  - promptLines:
+      - 79
+      - 79
+    file: "crates/napl-sync/src/push.rs"
+    lines:
+      - 512
+      - 532
+    note: "objects:missing is asked only about what is not known to be held"
+  - promptLines:
+      - 79
+      - 79
+    file: "crates/napl-sync/src/push.rs"
+    lines:
+      - 718
+      - 730
+    note: "the branch is swapped from the hosted value to the head, and another value pulls and answers behind or diverged"
+  - promptLines:
+      - 79
+      - 79
+    file: "crates/napl-sync/src/push.rs"
+    lines:
+      - 573
+      - 583
+    note: "every object to be sent, whatever its kind, is held to the size limit before anything is uploaded"
+  - promptLines:
+      - 87
+      - 87
+    file: "crates/napl-sync/src/push.rs"
+    lines:
+      - 640
+      - 658
+    note: "decisions go first, before anything else and before the branch is swapped"
+  - promptLines:
+      - 87
+      - 87
+    file: "crates/napl-sync/src/push.rs"
+    lines:
+      - 405
+      - 417
+    note: "the decisions of the plan, of the landings and of pending proposals are collected, those already attested left out"
+  - promptLines:
+      - 87
+      - 87
+    file: "crates/napl-sync/src/push.rs"
+    lines:
+      - 232
+      - 239
+    note: "a proposal the caller may not upload is reported decision-only"
+  - promptLines:
+      - 91
+      - 91
+    file: "crates/napl-sync/src/repair.rs"
+    lines:
+      - 32
+      - 44
+    note: "the objects a closure-missing answer names are read from it"
+  - promptLines:
+      - 91
+      - 91
+    file: "crates/napl-sync/src/repair.rs"
+    lines:
+      - 75
+      - 98
+    note: "a swap answered closure-missing sends the named objects, is made once more, and a second such answer ends the push"
+  - promptLines:
+      - 91
+      - 91
+    file: "crates/napl-sync/src/push.rs"
+    lines:
+      - 718
+      - 741
+    note: "the swap of the branch, of records alone and of each proposal goes through the repair"
+  - promptLines:
+      - 91
+      - 91
+    file: "crates/napl-sync/src/repair.rs"
+    lines:
+      - 79
+      - 91
+    note: "the closure of the head is walked for what may be sent, with what the push already holds"
+  - promptLines:
+      - 91
+      - 91
+    file: "crates/napl-sync/src/push.rs"
+    lines:
+      - 678
+      - 691
+    note: "landing records and decisions, the records of the store and the pending proposals with their decisions may be sent too"
+  - promptLines:
+      - 91
+      - 91
+    file: "crates/napl-sync/src/repair.rs"
+    lines:
+      - 101
+      - 111
+    note: "only objects at hand are sent, whatever the server names"
+  - promptLines:
+      - 91
+      - 91
+    file: "crates/napl-sync/src/repair.rs"
+    lines:
+      - 112
+      - 119
+    note: "the secret filter and the size limit see each object before it is sent"
+  - promptLines:
+      - 91
+      - 91
+    file: "crates/napl-sync/src/repair.rs"
+    lines:
+      - 129
+      - 137
+    note: "a forbidden upload leaves the object out"
+  - promptLines:
+      - 91
+      - 91
+    file: "crates/napl-sync/src/repair.rs"
+    lines:
+      - 46
+      - 64
+    note: "the detail names what is still missing and whether this checkout has anything to send for it"
+  - promptLines:
+      - 91
+      - 91
+    file: "crates/napl-sync/src/push.rs"
+    lines:
+      - 742
+      - 749
+    note: "what the repair sends of the closure is counted in uploaded and uploadedBytes"
+  - promptLines:
+      - 97
+      - 97
+    file: "crates/napl-sync/src/remote.rs"
+    lines:
+      - 65
+      - 74
+    note: "the batch member of the ref list gives the limits, each held to the ceilings of the client"
+  - promptLines:
+      - 97
+      - 97
+    file: "crates/napl-sync/src/remote.rs"
+    lines:
+      - 16
+      - 17
+    note: "the ceilings are 64 objects and 16 MiB and 64 KiB"
+  - promptLines:
+      - 97
+      - 97
+    file: "crates/napl-sync/src/upload.rs"
+    lines:
+      - 53
+      - 53
+    note: "a server that says no limits gets no batch request"
+  - promptLines:
+      - 97
+      - 97
+    file: "crates/napl-sync/src/upload.rs"
+    lines:
+      - 14
+      - 36
+    note: "objects are packed in order into as few batches as both limits allow, each name once"
+  - promptLines:
+      - 97
+      - 97
+    file: "crates/napl-sync/src/push.rs"
+    lines:
+      - 640
+      - 652
+    note: "decisions, the records the server lacks, the closure, the landing records and the pending proposals, in this order"
+  - promptLines:
+      - 97
+      - 97
+    file: "crates/napl-sync/src/remote.rs"
+    lines:
+      - 38
+      - 63
+    note: "a body is one part after the other, a header line with name, length and relayed, then the bytes, as application/octet-stream"
+  - promptLines:
+      - 97
+      - 97
+    file: "crates/napl-sync/src/remote.rs"
+    lines:
+      - 296
+      - 308
+    note: "what is left of a batch is posted to the objects route"
+  - promptLines:
+      - 97
+      - 97
+    file: "crates/napl-sync/src/remote.rs"
+    lines:
+      - 76
+      - 98
+    note: "the answer holds one name, status and body for each part in order, else it is unreadable"
+  - promptLines:
+      - 97
+      - 97
+    file: "crates/napl-sync/src/remote.rs"
+    lines:
+      - 303
+      - 308
+    note: "a batch request has 60 seconds and 2 more for each object"
+  - promptLines:
+      - 97
+      - 97
+    file: "crates/napl-sync/src/remote.rs"
+    lines:
+      - 18
+      - 18
+    note: "each object adds two seconds"
+  - promptLines:
+      - 97
+      - 97
+    file: "crates/napl-sync/src/http.rs"
+    lines:
+      - 213
+      - 216
+    note: "the exchange is held to the limit the request was given"
+  - promptLines:
+      - 97
+      - 97
+    file: "crates/napl-sync/src/auth.rs"
+    lines:
+      - 297
+      - 310
+    note: "a session request is sent with its own limit, both before and after a refresh"
+  - promptLines:
+      - 97
+      - 97
+    file: "crates/napl-sync/src/upload.rs"
+    lines:
+      - 54
+      - 60
+    note: "a batch without an answer is remembered as the failure that ends the push, and no further batch is sent"
+  - promptLines:
+      - 97
+      - 97
+    file: "crates/napl-sync/src/push.rs"
+    lines:
+      - 654
+      - 668
+    note: "decisions the server accepted are kept as attested before the failure ends the push"
+  - promptLines:
+      - 99
+      - 99
+    file: "crates/napl-sync/src/upload.rs"
+    lines:
+      - 92
+      - 102
+    note: "an object with an answer takes it as the answer of its PUT"
+  - promptLines:
+      - 99
+      - 99
+    file: "crates/napl-sync/src/push.rs"
+    lines:
+      - 700
+      - 706
+    note: "a forbidden record leaves the hosted records as they were"
+  - promptLines:
+      - 99
+      - 99
+    file: "crates/napl-sync/src/push.rs"
+    lines:
+      - 232
+      - 239
+    note: "a forbidden proposal object is decision-only"
+  - promptLines:
+      - 99
+      - 99
+    file: "crates/napl-sync/src/push.rs"
+    lines:
+      - 740
+      - 741
+    note: "a refusal of a proposal after the branch moved carries branchMoved"
+  - promptLines:
+      - 99
+      - 99
+    file: "crates/napl-sync/src/upload.rs"
+    lines:
+      - 61
+      - 73
+    note: "no further batch is sent after one that met a refusal other than forbidden"
+  - promptLines:
+      - 99
+      - 99
+    file: "crates/napl-sync/src/remote.rs"
+    lines:
+      - 323
+      - 344
+    note: "an object answered 503 that is not frozen is sent again with those after it after the waits, one answered 401 after one refresh"
+  - promptLines:
+      - 99
+      - 99
+    file: "crates/napl-sync/src/remote.rs"
+    lines:
+      - 316
+      - 322
+    note: "a request refused as a whole is the answer to each object, except a 400 usage, which leaves them unanswered"
+  - promptLines:
+      - 99
+      - 99
+    file: "crates/napl-sync/src/upload.rs"
+    lines:
+      - 19
+      - 21
+    note: "an object that fits no batch is left out of the batches"
+  - promptLines:
+      - 99
+      - 99
+    file: "crates/napl-sync/src/upload.rs"
+    lines:
+      - 93
+      - 97
+    note: "an object without an answer goes by PUT"
+  - promptLines:
+      - 103
+      - 103
+    file: "crates/napl-sync/src/known.rs"
+    lines:
+      - 91
+      - 95
+    note: "held for certain is what the hosted refs lead to and what the hosted records name"
+  - promptLines:
+      - 103
+      - 103
+    file: "crates/napl-sync/src/objects.rs"
+    lines:
+      - 242
+      - 262
+    note: "the edges a swap walks: required ones, the attribution record of a module state, and base and prompts of a proposal"
+  - promptLines:
+      - 103
+      - 103
+    file: "crates/napl-sync/src/push.rs"
+    lines:
+      - 503
+      - 522
+    note: "promised names are asked about only for an object the hosted refs do not reach, and only what is not held is named"
+  - promptLines:
+      - 103
+      - 103
+    file: "crates/napl-sync/src/remote.rs"
+    lines:
+      - 255
+      - 258
+    note: "the question goes in parts"
+  - promptLines:
+      - 103
+      - 103
+    file: "crates/napl-sync/src/remote.rs"
+    lines:
+      - 15
+      - 15
+    note: "a part holds at most 10,000 names"
+  - promptLines:
+      - 105
+      - 105
+    file: "crates/napl-sync/src/known.rs"
+    lines:
+      - 62
+      - 71
+    note: "what hangs by an edge no swap walks: the body an attribution record was proven against and what a provenance or proposal names"
+  - promptLines:
+      - 105
+      - 105
+    file: "crates/napl-sync/src/records.rs"
+    lines:
+      - 341
+      - 352
+    note: "a provenance names its decisions and proposals, a proposal its prompts"
+  - promptLines:
+      - 105
+      - 105
+    file: "crates/napl-sync/src/push.rs"
+    lines:
+      - 533
+      - 538
+    note: "a name asked about and not named missing is confirmed"
+  - promptLines:
+      - 105
+      - 105
+    file: "crates/napl-sync/src/push.rs"
+    lines:
+      - 751
+      - 760
+    note: "confirmed and uploaded names are kept for the server and project, without what is held anyway"
+  - promptLines:
+      - 105
+      - 105
+    file: "crates/napl-sync/src/workspace.rs"
+    lines:
+      - 220
+      - 234
+    note: "the confirmed names are kept in sync-state.json as verified under their server and project"
+  - promptLines:
+      - 105
+      - 105
+    file: "crates/napl-sync/src/known.rs"
+    lines:
+      - 96
+      - 103
+    note: "a remembered name counts only while something held leads to it, and never one a swap or a record file needs"
+  - promptLines:
+      - 105
+      - 105
+    file: "crates/napl-sync/src/workspace.rs"
+    lines:
+      - 199
+      - 204
+    note: "a sync state file that is gone or cannot be read is no memory and no error"
+  - promptLines:
+      - 105
+      - 105
+    file: "crates/napl-sync/src/known.rs"
+    lines:
+      - 91
+      - 95
+    note: "with no hosted ref and no hosted record nothing is held"
+  - promptLines:
+      - 107
+      - 107
+    file: "crates/napl-sync/src/push.rs"
+    lines:
+      - 490
+      - 494
+    note: "recheck holds nothing because of a hosted ref, a hosted record or verified"
+  - promptLines:
+      - 107
+      - 107
+    file: "crates/napl-sync/src/push.rs"
+    lines:
+      - 357
+      - 361
+    note: "recheck walks the head even when the branch does not move"
+  - promptLines:
+      - 107
+      - 107
+    file: "crates/napl-sync/src/push.rs"
+    lines:
+      - 418
+      - 422
+    note: "recheck asks about every record of the store even when the records did not change"
+  - promptLines:
+      - 107
+      - 107
+    file: "crates/napl-sync/src/push.rs"
+    lines:
+      - 377
+      - 382
+    note: "under recheck every object of the closure is scanned"
+  - promptLines:
+      - 107
+      - 107
+    file: "crates/napl-sync/src/push.rs"
+    lines:
+      - 624
+      - 628
+    note: "nothing is swapped when the branch does not move and the records are as they were"
+  - promptLines:
+      - 107
+      - 107
+    file: "crates/napl-sync/src/push.rs"
+    lines:
+      - 750
+      - 750
+    note: "a recheck that sent objects or records counts as a change"
+  - promptLines:
+      - 113
+      - 113
+    file: "crates/napl-sync/src/remote.rs"
+    lines:
+      - 153
+      - 155
+    note: "the swap body holds the whole record lists"
+  - promptLines:
+      - 113
+      - 113
+    file: "crates/napl-sync/src/records.rs"
+    lines:
+      - 251
+      - 259
+    note: "decisions rank before proposals"
+  - promptLines:
+      - 127
+      - 127
+    file: "crates/napl-sync/src/pull.rs"
+    lines:
+      - 37
+      - 52
+    note: "an object the server answers object-absent for ends the fetch in store-integrity, and the detail says to run push --recheck"
+  - promptLines:
+      - 127
+      - 127
+    file: "crates/napl-sync/src/push.rs"
+    lines:
+      - 60
+      - 63
+    note: "a push that fetches goes through the same fetch"
+  - promptLines:
+      - 129
+      - 129
+    file: "crates/napl-sync/src/workspace.rs"
+    lines:
+      - 270
+      - 273
+    note: "writing what push and pull saw keeps verified"
