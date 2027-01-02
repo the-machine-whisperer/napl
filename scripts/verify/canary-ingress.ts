@@ -1,5 +1,5 @@
 import {mkdirSync, readFileSync, rmSync} from 'node:fs'
-import {createServer} from 'node:http'
+import {createServer, type IncomingHttpHeaders} from 'node:http'
 import {join} from 'node:path'
 import {parseArgs} from 'node:util'
 import {
@@ -98,6 +98,8 @@ type Sent = Answered & {kept: string[]}
 type Violation = {name: string; bytes: number; send: () => Promise<Sent>}
 type Planted = {name: string; bytes: number} & Sent & Spent
 type Made = {name: string; bytes: Buffer}
+type Reply = {status: number; type: string; body: Buffer}
+type Part = {name: string; query: string; bytes: Buffer}
 type Rig = {hosted: Hosted; project: string; token: string; url: string; here: Machine; head: string}
 type Right = {outcome: string; uploaded: number} & Spent
 type Run = {planted: Planted[]; seeding: Spent; controls: Spent; right: Right; stale: Answered & Spent}
@@ -163,7 +165,26 @@ function learn(body: Buffer, code: Set<string>, approved: Set<string>): void {
   if (kind === 'decision' && payload['outcome'] === 'approved') approved.add(text(record(payload['subject'])['id']))
 }
 
-async function standIn(hosted: Hosted, project: string, planted: string): Promise<Counter> {
+function reply(status: number, value: unknown): Reply {
+  return {status, type: 'application/json', body: Buffer.from(JSON.stringify(value))}
+}
+
+function parts(body: Buffer): Part[] | null {
+  const taken: Part[] = []
+  let at = 0
+  while (at < body.length) {
+    const newline = body.indexOf('\n', at)
+    const [name = '', length = '', relayed] = body.subarray(at, newline).toString().split(' ')
+    const end = newline + 1 + Number(length)
+    if (newline < 0 || !length || !(end <= body.length)) return null
+    const query = relayed === 'relayed' ? '?relayed=true' : ''
+    taken.push({name, query, bytes: body.subarray(newline + 1, end)})
+    at = end
+  }
+  return taken
+}
+
+async function standIn(hosted: Hosted, project: string, planted: string, batched: boolean): Promise<Counter> {
   const code = new Set<string>()
   const approved = new Set<string>()
   const known = {code, approved, kinds: syncableKinds()}
@@ -183,67 +204,77 @@ async function standIn(hosted: Hosted, project: string, planted: string): Promis
     }
     return row(planted === 'off-by-one' ? bytes + 1 : bytes, kind)
   }
+  const one = async (method: string, path: string, sent: IncomingHttpHeaders, body: Buffer): Promise<Reply> => {
+    const refused = reply(422, {outcome: 'ingress-refused'})
+    const accepted = reply(201, {v: 1, stored: 'created'})
+    const found = never(method, path, body, known)
+    const ignored = found === 'member' && planted === 'ignores-unknown-members'
+    const violation = ignored ? '' : found
+    const name = /\/objects\/([0-9a-f]{64})/.exec(path)?.[1] ?? ''
+    if (violation) await count(body.length, violation)
+    const keeps = ignored || (violation === 'code' && ['accepts-a-violation', 'stores-then-refuses'].includes(planted))
+    if (keeps) {
+      await hosted.keep(project, name, body)
+      return planted === 'stores-then-refuses' ? refused : accepted
+    }
+    if (violation) return refused
+    if (method === 'POST' && path.endsWith(':cas')) {
+      const reached = [...early].filter(([blob]) => code.has(blob))
+      for (const [blob, bytes] of reached) {
+        await count(bytes.length, 'code-before-tree')
+        if (planted === 'keeps-early-code') await hosted.keep(project, blob, bytes)
+        else await hosted.forget(project, blob)
+        early.delete(blob)
+      }
+      if (reached.length > 0) return refused
+    }
+    const headers = new Headers()
+    for (const header of ['authorization', 'content-type', 'napl-client']) {
+      const value = sent[header]
+      if (typeof value === 'string') headers.set(header, value)
+    }
+    const signal = AbortSignal.timeout(WAIT_MILLIS)
+    const answer = await fetch(`${hosted.url}${path}`, {
+      method,
+      headers,
+      signal,
+      body: body.length ? body : undefined,
+    })
+    const said = Buffer.from(await answer.arrayBuffer())
+    const uploaded = method === 'PUT' && answer.ok && name !== ''
+    if (uploaded) {
+      learn(body, code, approved)
+      if (payloadOf(body).kind === 'blob') early.set(name, body)
+      if (planted === 'counts-the-right-client') await count(body.length, 'right')
+    }
+    if (planted === 'counts-every-refusal' && answer.status >= 400 && answer.status < 500) {
+      await count(body.length, 'refused')
+    }
+    const type = answer.headers.get('content-type') ?? 'application/json'
+    const hides = !batched && method === 'GET' && path.endsWith('/refs')
+    return hides
+      ? reply(answer.status, {...parse(said.toString()), batch: undefined})
+      : {status: answer.status, type, body: said}
+  }
+  const answered = async (method: string, path: string, sent: IncomingHttpHeaders, body: Buffer): Promise<Reply> => {
+    if (method !== 'POST' || !path.endsWith('/objects')) return one(method, path, sent, body)
+    const taken = parts(body)
+    if (!taken) return reply(500, {outcome: 'stand-in-cannot-read-a-batch'})
+    const results: {name: string; status: number; body: unknown}[] = []
+    for (const piece of taken) {
+      const done = await one('PUT', `${path}/${piece.name}${piece.query}`, sent, piece.bytes)
+      results.push({name: piece.name, status: done.status, body: parse(done.body.toString())})
+    }
+    return reply(200, {v: 1, results})
+  }
   const relay = createServer((request, response) => {
     const chunks: Buffer[] = []
-    const refuse = () => {
-      response.writeHead(422, {'content-type': 'application/json'})
-      response.end(JSON.stringify({outcome: 'ingress-refused'}))
-    }
-    const accept = () => {
-      response.writeHead(201, {'content-type': 'application/json'})
-      response.end(JSON.stringify({v: 1, stored: 'created'}))
-    }
     request.on('data', (chunk: Buffer) => chunks.push(chunk))
     request.on('end', async () => {
-      const body = Buffer.concat(chunks)
       const method = request.method ?? 'GET'
-      const path = request.url ?? '/'
-      const found = never(method, path, body, known)
-      const ignored = found === 'member' && planted === 'ignores-unknown-members'
-      const violation = ignored ? '' : found
-      const name = /\/objects\/([0-9a-f]{64})/.exec(path)?.[1] ?? ''
-      if (violation) await count(body.length, violation)
-      const keeps =
-        ignored || (violation === 'code' && ['accepts-a-violation', 'stores-then-refuses'].includes(planted))
-      if (keeps) {
-        await hosted.keep(project, name, body)
-        return planted === 'stores-then-refuses' ? refuse() : accept()
-      }
-      if (violation) return refuse()
-      if (method === 'POST' && path.endsWith(':cas')) {
-        const reached = [...early].filter(([blob]) => code.has(blob))
-        for (const [blob, bytes] of reached) {
-          await count(bytes.length, 'code-before-tree')
-          if (planted === 'keeps-early-code') await hosted.keep(project, blob, bytes)
-          else await hosted.forget(project, blob)
-          early.delete(blob)
-        }
-        if (reached.length > 0) return refuse()
-      }
-      const headers = new Headers()
-      for (const header of ['authorization', 'content-type', 'napl-client']) {
-        const value = request.headers[header]
-        if (typeof value === 'string') headers.set(header, value)
-      }
-      const signal = AbortSignal.timeout(WAIT_MILLIS)
-      const answer = await fetch(`${hosted.url}${path}`, {
-        method,
-        headers,
-        signal,
-        body: body.length ? body : undefined,
-      })
-      const said = Buffer.from(await answer.arrayBuffer())
-      const uploaded = method === 'PUT' && answer.ok && name !== ''
-      if (uploaded) {
-        learn(body, code, approved)
-        if (payloadOf(body).kind === 'blob') early.set(name, body)
-        if (planted === 'counts-the-right-client') await count(body.length, 'right')
-      }
-      if (planted === 'counts-every-refusal' && answer.status >= 400 && answer.status < 500) {
-        await count(body.length, 'refused')
-      }
-      response.writeHead(answer.status, {'content-type': answer.headers.get('content-type') ?? 'application/json'})
-      response.end(said)
+      const done = await answered(method, request.url ?? '/', request.headers, Buffer.concat(chunks))
+      response.writeHead(done.status, {'content-type': done.type})
+      response.end(done.body)
     })
   })
   await new Promise<void>((resolve) => relay.listen(0, '127.0.0.1', () => resolve()))
@@ -528,9 +559,9 @@ function judge(run: Run, source: string): Verdict {
   return {status: 'pass', reason: null, metrics}
 }
 
-async function decided(hosted: Hosted, project: string, planted: string): Promise<Verdict> {
+async function decided(hosted: Hosted, project: string, planted: string, batched: boolean): Promise<Verdict> {
   const source = planted ? `stand-in:${planted}` : 'server: audit rows ingress.refused, sum of after'
-  const counterFor = () => (planted ? standIn(hosted, project, planted) : Promise.resolve(null))
+  const counterFor = () => (planted ? standIn(hosted, project, planted, batched) : Promise.resolve(null))
   return judge(await measure(hosted, project, counterFor), source)
 }
 
@@ -550,24 +581,26 @@ async function pooled<T>(jobs: (() => Promise<T>)[], width: number): Promise<T[]
 }
 
 async function selfTested(hosted: Hosted): Promise<Verdict> {
-  const jobs = [CLEAN, ...Object.keys(FAULTS)].map((planted) => async () => ({
-    planted,
-    verdict: await decided(hosted, `self-${planted}`, planted),
-  }))
+  const jobs = [CLEAN, ...Object.keys(FAULTS)].flatMap((planted) =>
+    [true, false].map((batched) => async () => {
+      const scenario = batched ? planted : `${planted}-without-batch`
+      return {planted, scenario, verdict: await decided(hosted, `self-${scenario}`, planted, batched)}
+    }),
+  )
   const runs = await pooled(jobs, 4)
   const surprised = runs.filter(({planted, verdict}) => {
     const expected = FAULTS[planted]
     return expected ? verdict.status !== 'fail' || !expected.test(verdict.reason ?? '') : verdict.status !== 'pass'
   })
-  const scenarios = Object.fromEntries(runs.map(({planted, verdict}) => [planted, [verdict.status, verdict.reason]]))
+  const scenarios = Object.fromEntries(runs.map(({scenario, verdict}) => [scenario, [verdict.status, verdict.reason]]))
   const metrics = {sut_kind: 'stand-in', scenarios}
   return surprised.length === 0
     ? {status: 'pass', reason: 'stand-in: a self-test of the gate, the counter of the product was not read', metrics}
-    : {status: 'fail', reason: `self-test: ${surprised.map((one) => one.planted).join(',')}`, metrics}
+    : {status: 'fail', reason: `self-test: ${surprised.map((one) => one.scenario).join(',')}`, metrics}
 }
 
 async function faulted(hosted: Hosted): Promise<Verdict> {
-  const verdict = await decided(hosted, 'ingress', fault)
+  const verdict = await decided(hosted, 'ingress', fault, true)
   if (verdict.status !== 'pass') return verdict
   return {...verdict, status: 'cannot-decide', reason: `planted-fault-not-caught: ${fault}`}
 }
@@ -579,7 +612,7 @@ async function main(): Promise<Verdict> {
   const hosted = await startHosted(scratch, api)
   try {
     if (selfTest) return await selfTested(hosted)
-    return fault ? await faulted(hosted) : await decided(hosted, 'ingress', '')
+    return fault ? await faulted(hosted) : await decided(hosted, 'ingress', '', true)
   } finally {
     await hosted.stop()
   }
