@@ -3,6 +3,7 @@ import {createServer, type Server} from 'node:http'
 import {join} from 'node:path'
 import {atSignal} from './migrate-processes.ts'
 import {freePort} from './retention-erasure-db.ts'
+import {listen} from './version-skew-hosted.ts'
 import {must, type Run} from './version-skew-lib.ts'
 
 export type Hosted = {
@@ -12,15 +13,6 @@ export type Hosted = {
 }
 
 const IDLE_MILLISECONDS = 600_000
-
-async function listen(server: Server): Promise<number> {
-  return new Promise((resolve) =>
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address()
-      resolve(typeof address === 'object' && address ? address.port : 0)
-    }),
-  )
-}
 
 function objectStore(): Server {
   const held = new Map<string, Buffer>()

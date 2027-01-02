@@ -78,6 +78,10 @@ jobs:
         run: |
           scripts/verify/ci-tools.sh "$RUNNER_TEMP/tools" lefthook husky claude
           echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+      - name: strace for the transcript replay
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends strace
       - name: Let an unprivileged process make a network namespace
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Build
@@ -105,11 +109,57 @@ jobs:
       - name: V-47 docs coverage
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: scripts/verify/ci-judge.sh scripts/verify/docs-coverage.sh
+      - name: V-16 transcript replay, self-test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/verify/ci-judge.sh scripts/eval/transcripts.sh --self-test
+      - name: S-09 hooks-off scorer, self-test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/verify/ci-judge.sh scripts/eval/hooks-off.sh --self-test
+      - name: S-09 hooks-off tasks
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/verify/ci-judge.sh scripts/eval/hooks-off.sh check
+      - name: G-08.12 sample repositories
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/verify/ci-judge.sh examples/check.sh
+      - name: G-08.12 sample repositories, planted faults
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/verify/ci-judge.sh examples/check.sh --self-test
+
+  git-merge:
+    name: git-merge
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      NAPL_BIN: ${{ github.workspace }}/target/debug/napl
+      NAPL_REV: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: 22
+      - name: Build
+        id: build
+        run: |
+          cargo build --locked -p napl
+      - name: V-14 git merge, local simulation
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/verify/ci-judge.sh scripts/verify/git-merge.sh
 
   gates-hosted:
     name: gates-hosted
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     permissions:
       contents: read
     env:
@@ -153,6 +203,15 @@ jobs:
       - name: V-22 canaries, local
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: scripts/verify/ci-judge.sh scripts/verify/canary.sh --local
+      - name: V-34 approval forgery
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/verify/ci-judge.sh scripts/verify/approval-forgery.sh --napl "$NAPL_BIN" --rev "$NAPL_REV"
+      - name: V-22 canaries, ingress counter self-test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/verify/ci-judge.sh scripts/verify/canary.sh --ingress --self-test
+      - name: V-22 canaries, ingress counter
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/verify/ci-judge.sh scripts/verify/canary.sh --ingress
       - name: V-48 class L stays local
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: scripts/verify/ci-judge.sh scripts/verify/proposal-class-l.sh
@@ -162,11 +221,23 @@ jobs:
       - name: V-28 accessibility of the hosted pages
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: scripts/verify/ci-judge.sh pnpm -s --filter web test:a11y
+      - name: V-20 decision rules
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/verify/ci-judge.sh scripts/accept/matrix.sh --self-test
+      - name: V-20 nightly tier on stand-in harnesses
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          ANTHROPIC_API_KEY: ci-no-key
+          CODEX_API_KEY: ci-no-key
+          NAPL_LIVE_TOKEN_CAP: '1000000'
+        run: >-
+          scripts/verify/ci-judge.sh scripts/accept/matrix.sh --tier nightly --live
+          --claude scripts/accept/standins/claude --codex scripts/accept/standins/codex
 
   version-skew:
     name: version-skew
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     permissions:
       contents: read
     env:
@@ -203,6 +274,20 @@ jobs:
       - name: V-33 version skew
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: scripts/verify/ci-judge.sh scripts/verify/version-skew.sh
+      - name: V-11 migration, synthetic stores and an open branch
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && github.event_name == 'pull_request' }}
+        run: scripts/verify/ci-judge.sh scripts/verify/migrate.sh --pr
+      - name: V-11 migration, the store of this repository too
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && github.event_name == 'push' }}
+        run: scripts/verify/ci-judge.sh scripts/verify/migrate.sh
+      - name: V-25 hosted and local q
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && github.event_name == 'push' }}
+        run: scripts/verify/ci-judge.sh scripts/verify/q-parity.sh
+      - name: V-25 the OpenAPI golden
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && github.event_name == 'push' }}
+        run: |
+          cargo test --locked -p napl-sync-api --lib the_served_openapi_document_matches_its_golden | tee "$RUNNER_TEMP/golden"
+          grep -q 'test result: ok. 1 passed;' "$RUNNER_TEMP/golden"
 
   supply-chain:
     name: supply-chain
