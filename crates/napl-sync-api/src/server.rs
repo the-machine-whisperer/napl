@@ -52,10 +52,16 @@ const NEVER_SENT: [&str; 5] = [
     "secret-detected",
 ];
 const QUERY_SLOTS: usize = 4;
-/// How many requests of connections that crowd a full server are answered at
-/// once. Each of thousands otherwise has one under way, and everybody else's
-/// request waits behind all of them at every step.
+/// How many requests of connections that crowd a full server are under way at
+/// once before their caller is let in or they are answered. Each of thousands
+/// otherwise has one, and everybody else's request waits behind all of them at
+/// every step.
 const CROWDING_AT_ONCE: usize = 64;
+/// How long after its body has come a batch still begins an object. The client
+/// gives a batch a minute and two seconds for each object, and sends the rest
+/// of one again. It is told to do so at once: it waits a minute in all for a
+/// whole push, and nothing here needs the time.
+const BATCH_BEGINS_FOR: Duration = Duration::from_secs(60);
 /// How many uploads go on at once whose client has hung up, which bounds what a
 /// crowd that does so leaves at work.
 const OUTLIVING: usize = 64;
@@ -74,7 +80,7 @@ pub struct App {
     pub settings: Settings,
     pub merges: MergeQueue,
     pub query_slots: Semaphore,
-    crowding: Semaphore,
+    crowding: Arc<Semaphore>,
     outliving: Arc<Semaphore>,
     pub(crate) endings: Endings,
     /// The object bytes a project may hold when the operator set none for it.
@@ -93,7 +99,7 @@ impl App {
             settings,
             merges,
             query_slots: Semaphore::new(QUERY_SLOTS),
-            crowding: Semaphore::new(CROWDING_AT_ONCE),
+            crowding: Arc::new(Semaphore::new(CROWDING_AT_ONCE)),
             outliving: Arc::new(Semaphore::new(OUTLIVING)),
             endings,
             project_quota_bytes: DEFAULT_QUOTA_BYTES,
@@ -951,10 +957,18 @@ async fn object_batch(
         Err(refused) if refused.status == 413 => return Err(batch_too_large()),
         read => read?,
     };
+    let came = Instant::now();
     let parts = parse_batch(&body)?;
     let mut results = Vec::with_capacity(parts.len());
     for part in parts {
-        let (status, body) = match take_part(app, request, part).await {
+        let taken = match came.elapsed() < BATCH_BEGINS_FOR {
+            true => take_part(app, request, part).await,
+            false => Err(
+                unavailable("the batch had its time: send this object again")
+                    .with("retryAfterSeconds", json!(0)),
+            ),
+        };
+        let (status, body) = match taken {
             Ok(done) => done,
             Err(refused) => (refused.status, refused.body()),
         };
@@ -1678,6 +1692,7 @@ async fn member_ending(
         .await?
         .ok_or_else(unauthenticated)?;
     let who = asker.caller(access)?;
+    peer(parts).into_iter().for_each(Peer::gives_back_its_turn);
     if changes && !asker.about_a_member {
         return Ok(None);
     }
@@ -1953,14 +1968,10 @@ async fn handle(State(app): State<Arc<App>>, request: Request) -> Response<Body>
         project: None,
     };
     peer(&parts).into_iter().for_each(Peer::step);
-    let _turn = match peer(&parts).filter(|peer| peer.crowds()) {
-        Some(peer) => {
-            let turn = app.crowding.acquire().await.ok();
-            peer.has_its_turn();
-            turn
-        }
-        None => None,
-    };
+    if let Some(peer) = peer(&parts).filter(|peer| peer.crowds()) {
+        let turn = app.crowding.clone().acquire_owned().await.ok();
+        peer.has_its_turn(turn);
+    }
     let outcome = if is_upload(&parts) {
         answer_upload(&app, &parts, body, &request_id, &mut trace).await
     } else {

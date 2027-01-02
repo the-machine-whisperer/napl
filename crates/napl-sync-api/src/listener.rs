@@ -9,7 +9,7 @@ use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, OwnedSemaphorePermit};
 
 /// The most connections a server keeps, if the system lets it have the files.
 const SEATS: usize = 4096;
@@ -77,6 +77,8 @@ struct Seat {
     refused: u8,
     /// Its request waits its turn, and nothing has been done with it.
     queued: bool,
+    /// The turn its request had, until the caller is let in or it is answered.
+    turn: Option<OwnedSemaphorePermit>,
 }
 
 #[derive(Default)]
@@ -268,6 +270,7 @@ impl Place {
     fn keep(&self, whose: &str) {
         let mut seat = locked(&self.seat);
         seat.work = None;
+        seat.turn = None;
         if !seat.closed {
             locked(&self.room.seats).keep(&mut seat, whose, self.room.most);
         }
@@ -275,6 +278,7 @@ impl Place {
 
     fn works(&self, whose: &str, lasts: Duration) {
         let mut seat = locked(&self.seat);
+        seat.turn = None;
         if !seat.closed {
             seat.refused = 0;
             let whose = whose.to_string();
@@ -290,6 +294,7 @@ impl Place {
     /// The request is answered. Who was at work is so while the answer goes out.
     fn answered(&self, refused: bool) {
         let mut seat = locked(&self.seat);
+        seat.turn = None;
         match seat.work.take().filter(|_| !seat.closed) {
             Some(work) => self.go_on(&mut seat, work, AT_WORK),
             None => {
@@ -330,6 +335,7 @@ impl Place {
             let mut seat = locked(&self.seat);
             seat.closed = true;
             seat.work = None;
+            seat.turn = None;
             let mut seats = locked(&self.room.seats);
             seats.leave(&mut seat);
             seats.taken -= 1;
@@ -369,9 +375,16 @@ impl Peer {
         self.place.queue()
     }
 
-    /// The wait of the request is over: its connection is idle from now on.
-    pub(crate) fn has_its_turn(&self) {
+    /// The wait of the request is over: its connection is idle from now on, and
+    /// the turn is held until the caller is let in or the request is answered.
+    pub(crate) fn has_its_turn(&self, turn: Option<OwnedSemaphorePermit>) {
         self.place.step();
+        locked(&self.place.seat).turn = turn;
+    }
+
+    /// The caller of the request is known and let in: its turn is given back.
+    pub(crate) fn gives_back_its_turn(&self) {
+        locked(&self.place.seat).turn = None;
     }
 
     /// The request is answered, and whether it was refused.
@@ -396,7 +409,7 @@ impl Connected<IncomingStream<'_, Listener>> for Peer {
 }
 
 /// A connection with its place. Closed for a new one it reads as if the client
-/// had gone.
+/// had gone, and it can be neither written to nor flushed.
 pub struct Guest {
     stream: TcpStream,
     place: Place,
@@ -448,7 +461,13 @@ impl AsyncWrite for Guest {
         written
     }
 
+    /// hyper reads no further while more has come than the request it answers,
+    /// so it does not find out there that it was told to close. It flushes
+    /// whenever the connection is woken, and fails there.
     fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        if locked(&self.place.seat).closed {
+            return Poll::Ready(Err(io::ErrorKind::BrokenPipe.into()));
+        }
         Pin::new(&mut self.stream).poll_flush(context)
     }
 
@@ -567,6 +586,7 @@ mod tests {
     use axum::routing::get;
     use axum::Router;
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    use tokio::sync::Semaphore;
 
     const HEAD: &[u8] = b"GET / HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n";
 
@@ -674,7 +694,7 @@ mod tests {
             peer.step();
             if peer.crowds() {
                 tokio::time::sleep(Duration::from_secs(20)).await;
-                peer.has_its_turn();
+                peer.has_its_turn(None);
             }
             peer.answered(true);
             "refused"
@@ -707,6 +727,52 @@ mod tests {
         drop(last);
     }
 
+    /// Six places, five of them taken by what cannot be closed and the last by a
+    /// connection whose request is being answered and from which more has come
+    /// since: hyper reads no further from it then. For the next caller it is told
+    /// to close.
+    #[tokio::test]
+    async fn a_connection_told_to_close_gives_its_place_back_while_it_is_answered() {
+        let listener =
+            Listener::with("127.0.0.1:0".parse().expect("an address"), 6, 0).expect("binds");
+        let address = axum::serve::Listener::local_addr(&listener).expect("an address");
+        let room = listener.room.clone();
+        let begun = Arc::new(Notify::new());
+        let answering = begun.clone();
+        let slow = move || async move {
+            answering.notify_one();
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            "answered"
+        };
+        let app = Router::new()
+            .route("/", get(|| async { "served" }))
+            .route("/slow", get(slow));
+        let service = app.into_make_service_with_connect_info::<Peer>();
+        tokio::spawn(async move { axum::serve(listener, service).await });
+        let _others: Vec<Place> = (0..5).map(|_| Place::new(&room)).collect();
+        let mut busy = TcpStream::connect(address).await.expect("connects");
+        let head = b"GET /slow HTTP/1.1\r\nhost: x\r\n\r\n";
+        busy.write_all(head).await.expect("sends");
+        begun.notified().await;
+        busy.write_all(head).await.expect("sends more");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let next = tokio::time::timeout(Duration::from_secs(1), asked(address, "/")).await;
+        assert!(next
+            .expect("the next caller is answered")
+            .ends_with("served"));
+        let free = async {
+            while room.over(5) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        let free = tokio::time::timeout(Duration::from_secs(1), free).await;
+        free.expect("its place is free");
+        let mut answer = Vec::new();
+        let gone = busy.read_to_end(&mut answer);
+        let gone = tokio::time::timeout(Duration::from_secs(1), gone).await;
+        assert!(gone.is_ok() && answer.is_empty(), "the answer was dropped");
+    }
+
     #[tokio::test]
     async fn only_who_was_just_refused_waits_and_only_on_a_full_server() {
         let listener =
@@ -720,7 +786,20 @@ mod tests {
         assert!(!peer.crowds(), "there are places");
         let _others: Vec<Place> = (0..5).map(|_| Place::new(&listener.room)).collect();
         assert!(peer.crowds());
-        peer.has_its_turn();
+        let turns = Arc::new(Semaphore::new(1));
+        let turn = || turns.clone().try_acquire_owned().ok();
+        peer.has_its_turn(turn());
+        assert_eq!(turns.available_permits(), 0);
+        peer.answered(true);
+        assert_eq!(turns.available_permits(), 1, "answered");
+        for let_in in [Peer::works, Peer::keep] {
+            peer.has_its_turn(turn());
+            let_in(&peer, "a person");
+            assert_eq!(turns.available_permits(), 1, "let in");
+        }
+        peer.has_its_turn(turn());
+        peer.gives_back_its_turn();
+        assert_eq!(turns.available_permits(), 1, "given back");
         peer.works("a person");
         assert!(!peer.crowds(), "let in");
         peer.answered(false);
