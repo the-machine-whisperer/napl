@@ -177,6 +177,8 @@ A refusal is `policy-unsatisfied`, 403. Its `policy` lists, besides `mode`, `min
 
 In both steps presence walks the objects reachable from `next` through required edges, stopping at any object already known to be complete (the `closed` table), and requires every object found and every hash in `closure[]` and `decisions[]` to be stored; otherwise `closure-missing` lists them. Every hash in `decisions[]` must be a decision object, else `decision-invalid`. A promised hash is refused as `promised-invalid` if it is `next` or if the walk reached it, and then as `promised-uploaded` if it is stored. A branch must point at a snapshot and a proposal ref at a proposal, else `kind-mismatch`. A proposal reached by the walk, or named by a `proposals/*` move, must be named by an approved decision in the project's decision index, and a `proposals/*` move must also list such a decision in `decisions[]`, else `draft-not-syncable`. A move with no value to move to and none to move from is `usage`. An `expected` that is not the current value is `cas-conflict` with reason `stale-expected`. On `branches/*` without `reset`, `next` must strictly descend from `expected`: through snapshot `parents`, or for a compiled store through the event graph, where the event of `expected` must be a proper ancestor of the event of `next`; otherwise `cas-conflict` with reason `non-fast-forward`. Refusals change nothing. Every name `records` lists, apart from `absent` in the policy file, must be stored (`closure-missing`).
 
+What a walk of the `edges` costs hangs on what it walks, not on what the server holds besides, also for a project the database has no statistics of. This goes for presence, the fast-forward rule, the approvals that a history spends, and the closure of a read with its records and the proposals that landed in it. Each name is looked up alone, by the whole key of an index, and the project of an edge is given as a sub-select, so the planner takes it for a project of average size, whatever it knows of this one. A transaction that asks reads no table through where an index can answer (`enable_seqscan` is off), because how many edges a name has is a guess from statistics that may be older than the push. The average stays a guess: on a server whose projects hold about one edge each, every name reads all that its project holds. The code rule looks for stored blobs among the names that the walked trees and the move give. On a project that has nothing marked complete yet, which is a first push, it goes over the blobs the project has stored instead and asks of each whether those trees or the move name it as code: these are the blobs the push brought, while its trees name all its code, of which nothing is stored. Each question is one statement and sees one snapshot.
+
 The write takes the next project version, sets the ref, appends one event and one audit row (`ref.cas`, or `ref.reset` for an audited reset), records the decisions the move relied on and marks the walked objects complete, all in the same transaction, so a failing audit insert rolls the whole move back.
 
 ## records
@@ -1226,4 +1228,10 @@ expect: { body_bytes_p95: at-most-65536, requests_of_each: at-most-10, arrived: 
 name: an amendment is visible within five seconds of its landing
 given: { as: an-amendment-costs, run: only-when-asked, from: the-end-of-the-landing, until: a-get-of-the-ref-names-it }
 expect: { seconds_p95: at-most-5, verdict: pass-or-fail, over_two_load_for_each_core: cannot-decide }
+:::
+
+::: test
+name: a first push costs the same whether the statistics know the project or not
+given: { history: { levels: 420, edges: at-least-10000 }, beside: 300000-edges-of-another-project, statistics: [of-one-tree, without-the-project, with-it] }
+expect: { swap_seconds: at-most-1, pages_read: at-most-1.5-times-of-with-it }
 :::
