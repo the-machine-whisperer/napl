@@ -937,8 +937,9 @@ fn a_full_batch_is_answered_beside_a_crowd_and_takes_no_more_than_a_put() {
     ));
     let mut kept = beside.nothing_half_kept(&all);
     kept.retain(|name| sent.iter().any(|((sent, _), _)| sent == name));
-    let mut created = 0;
+    let (mut created, mut begun) = (0, 0);
     for ((status, body), ((name, _), _)) in batch.iter().zip(&sent) {
+        begun += usize::from(body["retryAfterSeconds"] != 0);
         match status {
             201 => {
                 created += 1;
@@ -947,10 +948,149 @@ fn a_full_batch_is_answered_beside_a_crowd_and_takes_no_more_than_a_put() {
             _ => assert_eq!(body["outcome"], "unavailable", "{status} {body}"),
         }
     }
-    println!("{created} of {MAX_BATCH_OBJECTS} were stored");
+    println!("{created} of {begun} begun and {MAX_BATCH_OBJECTS} sent were stored");
     assert_eq!(kept.len(), created);
     assert!(
-        created > MAX_BATCH_OBJECTS / 2,
-        "only {created} were stored"
+        created > begun / 2,
+        "only {created} of {begun} begun were stored"
     );
+}
+
+/// The status of the one answer that comes next on a connection that stays open.
+fn status_of(stream: &mut TcpStream) -> std::io::Result<u16> {
+    let (mut seen, mut some) = (Vec::new(), [0; 1024]);
+    loop {
+        if let Some((head, body)) = String::from_utf8_lossy(&seen).split_once("\r\n\r\n") {
+            let length = head
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length: "))
+                .and_then(|length| length.parse().ok())
+                .unwrap_or(0);
+            if body.len() >= length {
+                let status = head.split(' ').nth(1).and_then(|code| code.parse().ok());
+                return Ok(status.expect("a status"));
+            }
+        }
+        let read = stream.read(&mut some)?;
+        if read == 0 {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        seen.extend_from_slice(&some[..read]);
+    }
+}
+
+fn ask(stream: &mut TcpStream, token: &str, path: &str) {
+    let head = format!("GET {path} HTTP/1.1\r\nhost: x\r\nauthorization: Bearer {token}\r\n\r\n");
+    stream.write_all(head.as_bytes()).expect("sends");
+}
+
+/// A connection of its own whose first request was refused.
+fn refused_once(service: &Service) -> TcpStream {
+    let address = service.base.trim_start_matches("http://");
+    let mut stream = TcpStream::connect(address).expect("connects");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .expect("a timeout");
+    ask(&mut stream, "wrong", "/v1/p/turns/refs");
+    assert_eq!(status_of(&mut stream).expect("answers"), 401);
+    stream
+}
+
+/// On a full server 64 who were refused once begin a long poll, one for each
+/// turn there is. The next who was refused once is answered all the same. Each
+/// is in before the next connects: one that still waits is closed first.
+#[test]
+fn a_turn_of_a_full_server_is_given_back_once_the_caller_is_let_in() {
+    more_files(16_384);
+    let hosted = &start();
+    let service = &hosted.service;
+    let project = project(hosted, "turns");
+    let mut silent = half_heads(service, 4600);
+    let first = &mut silent[0];
+    first
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .expect("a timeout");
+    let closed = first.read(&mut [0]);
+    assert!(
+        !matches!(&closed, Err(error) if error.kind() == std::io::ErrorKind::WouldBlock),
+        "the server never was full"
+    );
+    let waiting: Vec<TcpStream> = (0..64)
+        .map(|_| {
+            let mut stream = refused_once(service);
+            let feed = "/v1/p/turns/events?after=999999&wait=25";
+            ask(&mut stream, &project.bob, feed);
+            std::thread::sleep(Duration::from_millis(50));
+            stream
+        })
+        .collect();
+    std::thread::sleep(Duration::from_secs(2));
+    let mut next = refused_once(service);
+    let from = Instant::now();
+    ask(&mut next, &project.bob, "/v1/p/turns/refs");
+    let status = status_of(&mut next).expect("answered while the long polls wait");
+    println!("beside 64 long polls: {:?}", from.elapsed());
+    assert_eq!(status, 200);
+    assert!(from.elapsed() < Duration::from_secs(5));
+    for mut stream in waiting {
+        stream.set_nonblocking(true).expect("does not wait");
+        let none = stream.read(&mut [0]);
+        assert!(
+            matches!(&none, Err(error) if error.kind() == std::io::ErrorKind::WouldBlock),
+            "a long poll was answered or closed: {none:?}"
+        );
+    }
+}
+
+/// Every object takes 0.4 s, so 200 of them take longer than the minute in
+/// which a batch begins one.
+#[test]
+fn a_batch_begins_no_further_object_a_minute_after_its_body_has_come() {
+    let hosted = &start();
+    let service = &hosted.service;
+    let project = project(hosted, "slow");
+    let client = admin(service);
+    run(
+        service,
+        &client,
+        "create function napl_slow() returns trigger language plpgsql \
+         as 'begin perform pg_sleep(0.4); return new; end'; \
+         create trigger napl_slow before insert on objects \
+         for each row execute function napl_slow()",
+    );
+    let sent = plain(
+        &(0..200)
+            .map(|n| blob(&format!("slow {n}")))
+            .collect::<Vec<_>>(),
+    );
+    let from = Instant::now();
+    let answered = project.batch(&project.bob, &sent);
+    let took = from.elapsed();
+    let begun = answered
+        .iter()
+        .take_while(|(status, _)| *status == 201)
+        .count();
+    println!("{begun} of {} stored in {took:?}", sent.len());
+    assert!(
+        took > Duration::from_secs(60) && took < Duration::from_secs(70),
+        "{took:?}"
+    );
+    assert!(begun > 0 && begun < sent.len(), "{begun}");
+    for (status, body) in &answered[begun..] {
+        assert_eq!(
+            (
+                *status,
+                body["outcome"].as_str(),
+                body["retryAfterSeconds"].as_u64()
+            ),
+            (503, Some("unavailable"), Some(0)),
+            "{body}"
+        );
+    }
+    let kept = project.nothing_half_kept(&sent);
+    let first: Vec<&String> = sent[..begun].iter().map(|((name, _), _)| name).collect();
+    assert_eq!(kept.iter().collect::<Vec<_>>(), first);
+    run(service, &client, "drop trigger napl_slow on objects");
+    let rest = project.batch(&project.bob, &sent[begun..]);
+    assert_eq!(said(&rest), vec!["201 created"; sent.len() - begun]);
 }
