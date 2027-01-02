@@ -15,7 +15,7 @@ const DISPOSITIONS: [&str; 7] = [
     "abandoned",
     "other",
 ];
-const GAP_TYPES: [&str; 18] = [
+const GAP_TYPES: [&str; 19] = [
     "torn-tail",
     "corrupt-record",
     "empty-segment",
@@ -27,6 +27,7 @@ const GAP_TYPES: [&str; 18] = [
     "malformed-payload",
     "hook-response-failed",
     "unattributed-change",
+    "hooks-missing",
     "snapshot-too-large",
     "snapshot-failed",
     "gate-bypassed",

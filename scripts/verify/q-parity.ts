@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto'
 import {existsSync, mkdtempSync, readFileSync, rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {dirname, join, resolve} from 'node:path'
+import {setTimeout} from 'node:timers/promises'
 import {endOnSignals, limited, timed} from './migrate-processes.ts'
 import {ownWorkspace, pendingWorkspace, recordsWorkspace, wholeClaimWorkspace} from './q-parity-fixture.ts'
 import {serve, type Hosted} from './q-parity-server.ts'
@@ -33,6 +34,7 @@ const OPENAPI_GOLDEN = 'crates/napl-sync-api/tests/snapshots/openapi.json'
 const ERRORS = ['.modules[', 'now', 'env', '.head | .absent']
 const FIXED = ['.', 'keys', '.modules[]', '.modules[].name', '.history[]', '.modules | length']
 const OWN = ['.', '.history', '.state']
+const BUSY_MS = 300_000
 const PROMPT_DATA = ['given', 'expect', 'attrs']
 const CALL_SECONDS = 140
 const UNPROMISE =
@@ -161,6 +163,15 @@ function push(scratch: string, sync: string, workspace: string, client: Record<s
   })
 }
 
+async function answered(url: string, headers: Record<string, string>, until: number): Promise<Answer> {
+  const answer = await fetch(url, {headers})
+  const body = await answer.text()
+  const wait = answer.status === 503 ? Number(answer.headers.get('retry-after')) * 1000 : 0
+  if (!(wait > 0) || Date.now() + wait > until) return {status: answer.status, body}
+  await setTimeout(wait)
+  return answered(url, headers, until)
+}
+
 async function collect(
   context: Context,
   server: Hosted,
@@ -178,11 +189,7 @@ async function collect(
   console.log(`pushed ${project}: ${pushed.stdout.slice(0, 300)}`)
   const authorization = {authorization: `Bearer ${token}`}
   const slot = limited(4)
-  const ask = (path: string) =>
-    slot(async (): Promise<Answer> => {
-      const answer = await fetch(`${server.url}${path}`, {headers: authorization})
-      return {status: answer.status, body: await answer.text()}
-    })
+  const ask = (path: string) => slot(() => answered(`${server.url}${path}`, authorization, Date.now() + BUSY_MS))
   const pairs = await Promise.all(
     (battery ?? (await expressions(context, workspace))).map(async (expr): Promise<Pair> => {
       const [local, hosted] = await Promise.all([

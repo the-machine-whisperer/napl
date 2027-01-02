@@ -235,7 +235,10 @@ function gone(document: Json, repo: string): string[] {
 export async function ownWorkspace(run: Run, scratch: string, napl: string, repo: string): Promise<string> {
   const workspace = join(scratch, 'own')
   mkdirSync(workspace, {recursive: true})
-  for (const path of ['.napl', 'crates']) cpSync(join(repo, path), join(workspace, path), {recursive: true})
+  const known = await must(run, napl, ['q', '--shareable', '.'], repo)
+  const prompts = list(known.body['modules']).map((one) => text(record(one)['promptPath']))
+  for (const path of ['.napl', 'crates', ...prompts.filter((one) => one && !one.startsWith('crates/'))])
+    cpSync(join(repo, path), join(workspace, path), {recursive: true})
   await must(run, 'git', ['init', '-q', '-b', 'main'], workspace)
   const status = await must(run, napl, ['status'], workspace)
   const document = await must(run, napl, ['q', '--shareable', '.'], workspace)
