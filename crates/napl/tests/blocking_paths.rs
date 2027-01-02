@@ -28,7 +28,7 @@ crates/napl/src/hook.rs | render | "permissionDecision" | 2
 crates/napl/src/hook.rs | render | "permissionDecisionReason" | 2
 crates/napl/src/hook.rs | render | Reply::Block | 5
 [K-08 4: the privacy block on a sync push]
-crates/napl-sync/src/push.rs | blocked | EXIT_SECRET | 1
+crates/napl-sync/src/push.rs | refusal | EXIT_SECRET | 1
 [not among the four: the opt-in drift.ci block of 01 section 9, warn unless set]
 action/scripts/drift.sh | - | exit "$status" | 1
 crates/napl-sync-api/src/policy.rs | - | "block" | 1
