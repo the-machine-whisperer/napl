@@ -6,6 +6,7 @@ use common::machine::Machine;
 use common::service::*;
 use reqwest::header::HeaderMap;
 use serde_json::{json, Value};
+use std::sync::Barrier;
 use std::time::{Duration, Instant};
 
 struct Browser<'a> {
@@ -228,6 +229,89 @@ fn a_sign_in_link_is_single_use_expires_and_opens_only_the_members_projects() {
     assert!(logs.contains("\"route\":\"/app/sign-in\""), "{logs}");
 }
 
+const RACERS: usize = 20;
+const ROUNDS: usize = 20;
+
+#[test]
+fn twenty_redemptions_of_one_link_at_once_sign_in_exactly_one() {
+    let service = Service::start();
+    service.provision("org-1", "p-a", ALICE);
+    let alice = service.token(ALICE);
+    for statement in [
+        "create table overlap (waiting bigint not null)",
+        "create function held_open() returns trigger language plpgsql security definer as $$ begin \
+         perform pg_sleep(0.1); insert into overlap select count(*) from pg_stat_activity \
+         where datname = current_database() and wait_event_type = 'Lock'; return new; end $$",
+        "create trigger held_open before insert on web_sessions for each row execute function held_open()",
+    ] {
+        service.admin_rows(statement);
+    }
+    let sessions = || -> i64 { service.admin_rows("select count(*) from web_sessions")[0].get(0) };
+    let mut sent_early = Vec::new();
+    let mut waiting = Vec::new();
+    for round in 0..ROUNDS {
+        let minted = link(&service, Some(&alice), json!({})).expect(200).json();
+        let url = minted["url"].as_str().expect("url");
+        let form = format!("token={}", Browser::token_of(url));
+        let before = sessions();
+        let start = Barrier::new(RACERS);
+        let answers: Vec<(Instant, Instant, Page)> = std::thread::scope(|scope| {
+            let racers: Vec<_> = (0..RACERS)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let browser = Browser::new(&service);
+                        start.wait();
+                        let sent = Instant::now();
+                        let page = browser.post("/app/sign-in", &form);
+                        (sent, Instant::now(), page)
+                    })
+                })
+                .collect();
+            racers
+                .into_iter()
+                .map(|racer| racer.join().expect("redeems"))
+                .collect()
+        });
+        let used = Browser::new(&service)
+            .post("/app/sign-in", &form)
+            .expect(400);
+        let (signed, refused): (Vec<_>, Vec<_>) =
+            answers.iter().partition(|(_, _, page)| page.status == 303);
+        let statuses: Vec<u16> = answers.iter().map(|(_, _, page)| page.status).collect();
+        assert_eq!(signed.len(), 1, "round {round}: {statuses:?}");
+        for (_, _, page) in refused {
+            assert_eq!(
+                (page.status, &page.text),
+                (used.status, &used.text),
+                "round {round}: {statuses:?}"
+            );
+            assert!(page.header("set-cookie").is_empty(), "round {round}");
+        }
+        assert_eq!(sessions() - before, 1, "round {round}");
+        let first = answers.iter().map(|(_, answered, _)| *answered).min();
+        sent_early.push(
+            answers
+                .iter()
+                .filter(|(sent, _, _)| Some(*sent) < first)
+                .count(),
+        );
+        let held: i64 =
+            service.admin_rows("select coalesce(max(waiting), 0) from overlap")[0].get(0);
+        waiting.push(held);
+        service.admin_rows("delete from overlap");
+    }
+    println!(
+        "web link, {ROUNDS} rounds of {RACERS}: sent before the first answer min {:?}; \
+         waiting in the database while one was open, per round {waiting:?}",
+        sent_early.iter().min()
+    );
+    assert!(
+        sent_early.iter().all(|sent| *sent == RACERS),
+        "{sent_early:?}"
+    );
+    assert!(waiting.iter().all(|held| *held > 0), "{waiting:?}");
+}
+
 const HOSTILE: &str = "Show <script>alert(1)</script> as text.";
 
 fn sentences(said: &str) -> String {
@@ -424,6 +508,46 @@ fn the_pages_show_the_project_escaped_and_without_a_draft() {
         let shown = browser.get(&format!("/app/p/p-a/{page}")).expect(200);
         assert!(!shown.text.contains("ONEVOICE"), "{page}: {}", shown.text);
     }
+}
+
+/// M18. A prompt that no size limit refuses cannot end the server by its spec
+/// page, and sections of one name still get ids of their own.
+#[test]
+fn a_spec_page_of_docs_openers_inside_docs_leaves_the_server_up() {
+    let service = Service::start();
+    service.provision("org-1", "p-a", ALICE);
+    let alice = service.token(ALICE);
+    private_data();
+    let scratch = Scratch::new("nested");
+    let workspace = scratch.0.join("ws");
+    std::fs::create_dir_all(workspace.join(".napl")).expect("a workspace");
+    let body = format!(
+        "## Notes\nOne.\n\n## Notes\nTwo.\n\n## Notes\nThree.\n\n:::docs\n{}:::",
+        ":::docs x\n".repeat(4000)
+    );
+    write_prompt(&workspace, "base", &[], &body);
+    land(
+        &workspace,
+        &scratch.0,
+        "base",
+        "pub fn greet() -> u8 { 1 }\n",
+    );
+    advance(&service, "p-a", &alice, "branches/main", &workspace, None).expect(200);
+    let made = link(&service, Some(&alice), json!({})).expect(200).json();
+    let mut browser = Browser::new(&service);
+    browser
+        .sign_in(made["url"].as_str().expect("url"))
+        .expect(303);
+
+    let spec = browser.get("/app/p/p-a/spec").expect(200);
+    for id in ["m-base--notes", "m-base--notes-2", "m-base--notes-3"] {
+        assert_eq!(
+            spec.text.matches(&format!("id=\"{id}\"")).count(),
+            1,
+            "{id}"
+        );
+    }
+    service.get("/healthz", None).expect(200);
 }
 
 /// A client that publishes a proposal the project's own policy does not yet

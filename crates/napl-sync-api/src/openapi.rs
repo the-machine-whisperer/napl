@@ -96,7 +96,7 @@ fn auth_paths() -> Value {
             open_operation("refresh", answers(&[("200", "a new pair; the presented refresh token is dead", Some(json_body("Tokens")))], &["400", "401", "408", "413", "503"])),
             "requestBody", request("RefreshRequest"),
         )},
-        "/v1/auth/revoke": {"post": operation("revoke", answers(&[("204", "the chain or the grant is revoked", None)], &["401", "503"]))},
+        "/v1/auth/revoke": {"post": operation("revoke", answers(&[("204", "the sign-in chain, or the project token and every token made with it, is revoked", None)], &["401", "503"]))},
         "/v1/auth/device/approve": {"post": with(
             operation("deviceApprove", answers(&[("204", "the code signs the caller in", None)], &["400", "401", "408", "413", "429", "503"])),
             "requestBody", request("ApproveRequest"),
@@ -118,15 +118,28 @@ fn object_paths() -> Value {
                 "requestBody", request("ObjectsMissingRequest"),
             ),
         },
+        "/v1/p/{project}/objects": {
+            "parameters": [path_parameter("project")],
+            "post": with(
+                with(
+                    operation("objectBatch", answers(&[("200", "what a PUT of each object would have said, in the order sent", Some(json_body("ObjectBatchResponse")))], &["400", "401", "403", "404", "408", "413", "503"])),
+                    "requestBody", json!({"required": true, "content": bytes()}),
+                ),
+                "description", json!("Several objects in one body, at most 256 and 16842752 bytes in all, as `GET refs` says in `batch`. The body is one or more parts, each `name SP length [SP \"relayed\"] LF` followed by exactly `length` bytes: `name` is 64 lowercase hex, `length` is `0` or up to 8 digits without a leading zero, and `relayed` is `?relayed=true` of a PUT. Each object is judged, stored and counted as its PUT would be, one after the other, and one refused object stops no other. A body that does not have this form (`usage`), that is too long or holds too many objects (`resource-limit`), or a query string (`usage`) refuses the whole batch: nothing is judged and no row is written."),
+            ),
+        },
         "/v1/p/{project}/objects/{sha256}": {
             "parameters": [path_parameter("project"), path_parameter("sha256")],
             "put": with(
                 with(
-                    operation("objectPut", answers(&[
-                        ("200", "already stored", Some(json_body("ObjectPutResponse"))),
-                        ("201", "stored", Some(json_body("ObjectPutResponse"))),
-                    ], &["400", "401", "403", "404", "408", "413", "422", "503"])),
-                    "requestBody", json!({"required": true, "content": bytes()}),
+                    with(
+                        operation("objectPut", answers(&[
+                            ("200", "already stored", Some(json_body("ObjectPutResponse"))),
+                            ("201", "stored", Some(json_body("ObjectPutResponse"))),
+                        ], &["400", "401", "403", "404", "408", "413", "422", "503"])),
+                        "requestBody", json!({"required": true, "content": bytes()}),
+                    ),
+                    "description", json!("What may never be sent is refused with 422, not stored and counted in one `ingress.refused` audit row whose `after` is the length of the body: `kind-not-syncable`, `member-not-syncable` (a member the kind does not name, or no JSON object where the kind holds no free text), `code-not-syncable` (a tree names the blob as code and nothing else names it), `draft-not-syncable` and `secret-detected`. The `kind` of the answer is `unknown` for a kind the store does not know."),
                 ),
                 "parameters", json!([{
                     "name": "relayed",
@@ -154,8 +167,11 @@ fn ref_paths() -> Value {
         "/v1/p/{project}/refs/{ref}:cas": {
             "parameters": [path_parameter("project"), path_parameter("ref")],
             "post": with(
-                operation("refCas", answers(&[("200", "moved", Some(json_body("CasResponse")))], &["400", "401", "403", "404", "408", "409", "413", "422", "503"])),
-                "requestBody", request("CasRequest"),
+                with(
+                    operation("refCas", answers(&[("200", "moved", Some(json_body("CasResponse")))], &["400", "401", "403", "404", "408", "409", "413", "422", "503"])),
+                    "requestBody", request("CasRequest"),
+                ),
+                "description", json!("A refused move of a never-sent class leaves one `ingress.refused` audit row: an unknown field, a ref name outside the allowed ones, a secret in the ref name, the reason or a record path, a draft proposal, a promised object that is stored, and `code-not-syncable`, a stored blob the closure reaches as code only. That blob is removed, and `after` is its stored size; for the others it is the length of the body."),
             ),
         },
         "/v1/p/{project}/events": {
@@ -217,8 +233,11 @@ fn tenancy_paths() -> Value {
             "parameters": [path_parameter("project")],
             "get": operation("policyGet", answers(&[("200", "the hosted policy", Some(json_body("HostedPolicy")))], &["401", "403", "404", "503"])),
             "put": with(
-                operation("policySet", answers(&[("200", "the policy as stored", Some(json_body("HostedPolicy")))], &["400", "401", "403", "404", "408", "413", "422", "503"])),
-                "requestBody", request("PolicyRequest"),
+                with(
+                    operation("policySet", answers(&[("200", "the policy as stored", Some(json_body("HostedPolicy")))], &["400", "401", "403", "404", "408", "413", "422", "503"])),
+                    "requestBody", request("PolicyRequest"),
+                ),
+                "description", json!("An owner's policy that names an unknown field, asks for rawSync or holds a secret is refused and leaves one `ingress.refused` audit row whose `after` is the length of the body."),
             ),
         },
     })
@@ -231,7 +250,15 @@ fn wire_schemas() -> Value {
         "ObjectsMissingResponse": exact(json!({"v": {"const": 1}, "missing": hashes()}), &["v", "missing"]),
         "ObjectPutResponse": exact(json!({"v": {"const": 1}, "name": schema("Hash"), "kind": {"type": "string"}, "stored": {"enum": ["created", "exists"]}}), &["v", "name", "kind", "stored"]),
         "RefEntry": exact(json!({"v": {"const": 1}, "ref": {"type": "string"}, "value": nullable_hash(), "version": {"type": "integer", "minimum": 0}, "records": records()}), &["ref", "value", "version"]),
-        "RefList": exact(json!({"v": {"const": 1}, "refs": {"type": "array", "items": schema("RefEntry")}, "version": {"type": "integer", "minimum": 0}}), &["v", "refs", "version"]),
+        "ObjectBatchResponse": exact(json!({"v": {"const": 1}, "results": {"type": "array", "items": exact(json!({
+            "name": schema("Hash"),
+            "status": {"type": "integer", "description": "the status a PUT of the object would have answered"},
+            "body": {"oneOf": [schema("ObjectPutResponse"), schema("SyncError")]},
+        }), &["name", "status", "body"])}}), &["v", "results"]),
+        "RefList": exact(json!({"v": {"const": 1}, "refs": {"type": "array", "items": schema("RefEntry")}, "version": {"type": "integer", "minimum": 0}, "batch": exact(json!({
+            "maxObjects": {"type": "integer", "description": "the most objects one batch holds"},
+            "maxBytes": {"type": "integer", "description": "the most bytes the body of a batch has"},
+        }), &["maxObjects", "maxBytes"])}), &["v", "refs", "version"]),
         "CasRequest": exact(json!({
             "v": {"const": 1},
             "expected": nullable_hash(),

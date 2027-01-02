@@ -410,6 +410,43 @@
         "required": ["role"],
         "type": "object"
       },
+      "ObjectBatchResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "results": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "body": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ObjectPutResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SyncError"
+                    }
+                  ]
+                },
+                "name": {
+                  "$ref": "#/components/schemas/Hash"
+                },
+                "status": {
+                  "description": "the status a PUT of the object would have answered",
+                  "type": "integer"
+                }
+              },
+              "required": ["name", "status", "body"],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "v": {
+            "const": 1
+          }
+        },
+        "required": ["v", "results"],
+        "type": "object"
+      },
       "ObjectPutResponse": {
         "additionalProperties": false,
         "properties": {
@@ -525,6 +562,21 @@
       "RefList": {
         "additionalProperties": false,
         "properties": {
+          "batch": {
+            "additionalProperties": false,
+            "properties": {
+              "maxBytes": {
+                "description": "the most bytes the body of a batch has",
+                "type": "integer"
+              },
+              "maxObjects": {
+                "description": "the most objects one batch holds",
+                "type": "integer"
+              }
+            },
+            "required": ["maxObjects", "maxBytes"],
+            "type": "object"
+          },
           "refs": {
             "items": {
               "$ref": "#/components/schemas/RefEntry"
@@ -1065,7 +1117,7 @@
         ],
         "responses": {
           "204": {
-            "description": "the chain or the grant is revoked",
+            "description": "the sign-in chain, or the project token and every token made with it, is revoked",
             "headers": {
               "Deprecation": {
                 "$ref": "#/components/headers/Deprecation"
@@ -1530,6 +1582,79 @@
         }
       }
     },
+    "/v1/p/{project}/objects": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "project",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "description": "Several objects in one body, at most 256 and 16842752 bytes in all, as `GET refs` says in `batch`. The body is one or more parts, each `name SP length [SP \"relayed\"] LF` followed by exactly `length` bytes: `name` is 64 lowercase hex, `length` is `0` or up to 8 digits without a leading zero, and `relayed` is `?relayed=true` of a PUT. Each object is judged, stored and counted as its PUT would be, one after the other, and one refused object stops no other. A body that does not have this form (`usage`), that is too long or holds too many objects (`resource-limit`), or a query string (`usage`) refuses the whole batch: nothing is judged and no row is written.",
+        "operationId": "objectBatch",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/NaplClient"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectBatchResponse"
+                }
+              }
+            },
+            "description": "what a PUT of each object would have said, in the order sent",
+            "headers": {
+              "Deprecation": {
+                "$ref": "#/components/headers/Deprecation"
+              },
+              "Link": {
+                "$ref": "#/components/headers/Link"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "408": {
+            "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/v1/p/{project}/objects/{sha256}": {
       "get": {
         "operationId": "objectGet",
@@ -1594,6 +1719,7 @@
         }
       ],
       "put": {
+        "description": "What may never be sent is refused with 422, not stored and counted in one `ingress.refused` audit row whose `after` is the length of the body: `kind-not-syncable`, `member-not-syncable` (a member the kind does not name, or no JSON object where the kind holds no free text), `code-not-syncable` (a tree names the blob as code and nothing else names it), `draft-not-syncable` and `secret-detected`. The `kind` of the answer is `unknown` for a kind the store does not know.",
         "operationId": "objectPut",
         "parameters": [
           {
@@ -1808,6 +1934,7 @@
         }
       ],
       "put": {
+        "description": "An owner's policy that names an unknown field, asks for rawSync or holds a secret is refused and leaves one `ingress.refused` audit row whose `after` is the length of the body.",
         "operationId": "policySet",
         "parameters": [
           {
@@ -2082,6 +2209,7 @@
         }
       ],
       "post": {
+        "description": "A refused move of a never-sent class leaves one `ingress.refused` audit row: an unknown field, a ref name outside the allowed ones, a secret in the ref name, the reason or a record path, a draft proposal, a promised object that is stored, and `code-not-syncable`, a stored blob the closure reaches as code only. That blob is removed, and `after` is its stored size; for the others it is the length of the body.",
         "operationId": "refCas",
         "parameters": [
           {

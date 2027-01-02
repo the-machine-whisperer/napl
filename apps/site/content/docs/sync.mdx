@@ -75,10 +75,24 @@ branch you have checked out, fast-forward only. A pull brings records back and n
 your store head or touches your files. What goes, and what never does, is in
 [data flow](/docs/data-flow#what-a-sync-would-send).
 
+If the server has lost something it held, a push that needs it sends it again by itself. A loss
+no push needs shows in `pull`, which ends with `store-integrity` (exit code 25) and says to run
+`napl-sync push --recheck`. That asks the server about everything the branch reaches and sends
+what it lacks. Run it in a checkout that holds the object.
+
+The server refuses code. `napl-sync` sends none, but code that another client sends before its
+tree and that no push ever reaches stays on the server, readable by the members of the project,
+until the operator's `gc` has found it twice, 30 days apart.
+
+A push asks the server only about what the hosted refs do not already show it to hold, so what
+it asks and uploads follows the change and not the length of the history. A server that takes
+several objects in one request gets them together. Any other gets one request for each object.
+
 A secret filter reads everything first. A hit on a secret, a private key or a word on your
 `deny` list stops the push with `secret-detected`, and nothing is sent. This holds for a match
 you allowed with `allowInSpec` too: that list lets napl's own checks pass the text, and the
-sync filter does not read it.
+sync filter does not read it. An object over 16 MiB stops the push in the same way, with
+`resource-limit`, before anything is uploaded.
 
 A server that is briefly busy answers 503, and `napl-sync` waits and tries again, up to 4 times
 and for less than a minute in all, before it ends as `unavailable`.
@@ -98,6 +112,12 @@ An owner invites people and makes tokens for machines with nobody at them:
 napl-sync invite --principal bob@example.com --role contributor
 napl-sync token --role ci
 ```
+
+A token can make further tokens when its role is `owner`. Revoking one, by sending it as the bearer of
+`POST /v1/auth/revoke`, ends it and every token made with it, and with those, however deep. Tokens that the
+same person made signed in, or with another token, stay. Removing the person from the project, or taking
+the owner role from them, ends all their tokens. A row of tokens, each made with the one before, is at most
+100 long.
 
 The token appears once, in that answer. Put it in the environment variable `NAPL_SYNC_TOKEN`,
 and the address of the server it is for in `NAPL_SYNC_SERVER`:

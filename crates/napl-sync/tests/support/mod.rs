@@ -90,10 +90,12 @@ pub struct State {
     pub suspended: bool,
     pub over_quota: bool,
     pub faults: Vec<Fault>,
+    pub claims_missing: Vec<String>,
     pub answer_headers: Vec<String>,
     pub invited: VecDeque<(&'static str, Vec<&'static str>)>,
     pub chains: Vec<Chain>,
     pub hosted: BTreeMap<String, Hosted>,
+    pub batch: Option<(usize, usize)>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -382,6 +384,14 @@ fn error(status: u16, outcome: &str) -> (u16, Vec<u8>) {
     )
 }
 
+fn closure_missing(missing: &[String]) -> (u16, Vec<u8>) {
+    let body = json!({
+        "v": 1, "contractVersion": CONTRACT, "status": 422, "outcome": "closure-missing",
+        "detail": "objects of the closure are not stored", "missing": missing,
+    });
+    (422, body.to_string().into_bytes())
+}
+
 fn ok(body: Value) -> (u16, Vec<u8>) {
     (200, body.to_string().into_bytes())
 }
@@ -521,14 +531,19 @@ fn cas(state: &mut State, reference: &str, body: &[u8]) -> (u16, Vec<u8>) {
     wanted.extend(hashes(&request["decisions"]));
     wanted.extend(next.clone());
     let mut seen = BTreeSet::new();
+    let mut missing = state.claims_missing.clone();
     while let Some(name) = wanted.pop_front() {
         if !seen.insert(name.clone()) {
             continue;
         }
         if !state.objects.contains_key(&name) {
-            return error(422, "closure-missing");
+            missing.push(name);
+            continue;
         }
         wanted.extend(required(state, &name));
+    }
+    if !missing.is_empty() {
+        return closure_missing(&missing);
     }
     for promised in hashes(&request["promised"]) {
         if state.objects.contains_key(&promised) {
@@ -543,12 +558,15 @@ fn cas(state: &mut State, reference: &str, body: &[u8]) -> (u16, Vec<u8>) {
         return conflict(state, reference, "stale-expected");
     }
     if let Some(listed) = request.get("records") {
-        for names in listed.as_object().expect("records").values() {
-            for name in hashes(names) {
-                if !state.objects.contains_key(&name) {
-                    return error(422, "closure-missing");
-                }
-            }
+        let missing: Vec<String> = listed
+            .as_object()
+            .expect("records")
+            .values()
+            .flat_map(hashes)
+            .filter(|name| !state.objects.contains_key(name))
+            .collect();
+        if !missing.is_empty() {
+            return closure_missing(&missing);
         }
         state.records.insert(reference.to_string(), listed.clone());
         if current == next {
@@ -602,6 +620,85 @@ fn put(state: &mut State, name: &str, bytes: &[u8]) -> (u16, Vec<u8>) {
         "created"
     };
     ok(json!({"v": 1, "name": name, "kind": kind, "stored": stored}))
+}
+
+pub const BATCH: (usize, usize) = (256, 16 * 1024 * 1024 + 64 * 1024);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Part {
+    pub name: String,
+    pub relayed: bool,
+    pub bytes: Vec<u8>,
+}
+
+pub fn parts_of(body: &[u8]) -> Option<Vec<Part>> {
+    let mut parts = Vec::new();
+    let mut rest = body;
+    while !rest.is_empty() {
+        let end = rest.iter().take(100).position(|byte| *byte == b'\n')?;
+        let words: Vec<&str> = std::str::from_utf8(&rest[..end]).ok()?.split(' ').collect();
+        let (name, length, relayed) = match words[..] {
+            [name, length] => (name, length, false),
+            [name, length, "relayed"] => (name, length, true),
+            _ => return None,
+        };
+        let hex_name = name.len() == 64
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+        let size: usize = length.parse().ok()?;
+        if !hex_name || size.to_string() != length || rest.len() - end - 1 < size {
+            return None;
+        }
+        parts.push(Part {
+            name: name.to_string(),
+            relayed,
+            bytes: rest[end + 1..end + 1 + size].to_vec(),
+        });
+        rest = &rest[end + 1 + size..];
+    }
+    (!parts.is_empty()).then_some(parts)
+}
+
+fn batch(state: &mut State, body: &[u8]) -> (u16, Vec<u8>) {
+    let Some(limits) = state.batch else {
+        return error(400, "usage");
+    };
+    let Some(parts) = parts_of(body) else {
+        return error(400, "usage");
+    };
+    if parts.len() > limits.0 || body.len() > limits.1 {
+        return error(413, "resource-limit");
+    }
+    let mut unanswered = false;
+    let results: Vec<Value> = parts
+        .iter()
+        .map_while(|part| {
+            let query = if part.relayed { "?relayed=true" } else { "" };
+            let path = format!("/v1/p/demo/objects/{}{query}", part.name);
+            let (status, answer) = match take_fault(state, "PUT", &path) {
+                Some(fault) => {
+                    if fault.carried_out {
+                        put(state, &part.name, &part.bytes);
+                    }
+                    if fault.status == 0 {
+                        unanswered = true;
+                        return None;
+                    }
+                    let (status, answer, _) = faulty(&fault);
+                    (status, answer)
+                }
+                None if state.over_quota => stopped(413, "quota-exceeded"),
+                None => put(state, &part.name, &part.bytes),
+            };
+            let answer: Value = serde_json::from_slice(&answer).expect("an answer");
+            Some(json!({"name": part.name, "status": status, "body": answer}))
+        })
+        .collect();
+    if unanswered {
+        return (0, Vec::new());
+    }
+    ok(json!({"v": 1, "results": results}))
 }
 
 fn stopped(status: u16, outcome: &str) -> (u16, Vec<u8>) {
@@ -703,6 +800,9 @@ fn project_route(
             .collect();
         return ok(json!({"v": 1, "missing": missing}));
     }
+    if rest == "objects" && method == "POST" {
+        return batch(state, body);
+    }
     if let Some(name) = rest.strip_prefix("objects/") {
         let name = name.trim_end_matches("?relayed=true");
         return match method {
@@ -719,7 +819,11 @@ fn project_route(
             .iter()
             .map(|(name, value)| json!({"ref": name, "value": value, "version": state.version}))
             .collect();
-        return ok(json!({"v": 1, "refs": refs, "version": state.version}));
+        let mut listed = json!({"v": 1, "refs": refs, "version": state.version});
+        if let Some((objects, bytes)) = state.batch {
+            listed["batch"] = json!({"maxObjects": objects, "maxBytes": bytes});
+        }
+        return ok(listed);
     }
     let Some(reference) = rest.strip_prefix("refs/") else {
         return error(400, "usage");
@@ -885,6 +989,75 @@ impl Repo {
         let link = repo.run(&["link", "--project", "demo"]);
         assert_eq!(link.exit_code, 0, "{}", link.body);
         repo
+    }
+}
+
+pub fn decision(repo: &Repo, subject: &str, principal: &str) -> String {
+    repo.json(
+        ObjectKind::Decision,
+        &json!({"v": 1, "subject": {"kind": "proposal", "id": subject}, "outcome": "approved",
+                "principal": principal, "surface": "tty", "at": "2026-01-01T00:00:00Z"}),
+    )
+}
+
+pub fn proposal_object(repo: &Repo, id: &str, base: &str, prompt: &str) -> String {
+    repo.json(
+        ObjectKind::Proposal,
+        &json!({"v": 1, "id": id, "base": base, "basePrompt": prompt, "resultPrompt": prompt,
+                "module": "greet", "modulePath": "greet.napl", "ops": [], "rationale": id, "promptRefs": []}),
+    )
+}
+
+pub fn listed(repo: &Repo, path: &str, names: &[&String]) {
+    let file = repo.store().join(path);
+    std::fs::create_dir_all(file.parent().expect("a record directory")).expect("records");
+    let lines: String = names.iter().map(|name| format!("{name}\n")).collect();
+    std::fs::write(file, lines).expect("a record");
+}
+
+pub fn pending(repo: &Repo, id: &str, base: &str, prompt: &str) -> String {
+    let object = proposal_object(repo, id, base, prompt);
+    let approval = decision(repo, &object, "a teammate");
+    listed(repo, &format!("proposals/{id}"), &[&object, &approval]);
+    object
+}
+
+pub struct Landing {
+    pub commit: Commit,
+    pub mine: String,
+    pub theirs: String,
+    pub proposal: String,
+    pub provenance: String,
+}
+
+pub fn land(repo: &Repo, id: &str, sentence: &str) -> Landing {
+    let base = repo.head().expect("a head");
+    let commit = repo.commit(
+        &format!("# Greet\n{sentence}\n"),
+        &format!("// {sentence}\n"),
+    );
+    let prompt = repo.object(ObjectKind::Blob, format!("# Before {id}\n").as_bytes());
+    let proposal = proposal_object(repo, id, &base, &prompt);
+    let (mine, theirs) = (
+        decision(repo, &proposal, "me"),
+        decision(repo, &proposal, "them"),
+    );
+    repo.decided_here(&mine);
+    let provenance = repo.json(
+        ObjectKind::Provenance,
+        &json!({"v": 1, "transition": commit.state, "proposals": [proposal], "decisions": [mine, theirs]}),
+    );
+    listed(
+        repo,
+        &format!("provenance/{}", commit.state),
+        &[&provenance],
+    );
+    Landing {
+        commit,
+        mine,
+        theirs,
+        proposal,
+        provenance,
     }
 }
 

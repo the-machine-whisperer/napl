@@ -1,40 +1,103 @@
 use crate::auth::{ask, still, Caller, Role};
-use crate::db::{db_err, scoped, Db, RefState};
+use crate::db::{db_err, scoped, set, Db, RefState};
 use crate::hold::{self, Access};
 use crate::landing::{self, Audited};
 use crate::locks;
+use crate::merge;
 use crate::policy::{self, Policy};
 use crate::records::{self, Records};
 use crate::refname::RefKind;
 use crate::s3::ObjectStore;
 use crate::wire::{
-    cas_conflict, closure_missing, decision_invalid, draft_not_syncable, forbidden, kind_mismatch,
-    promised_invalid, promised_uploaded, usage, SyncError,
+    cas_conflict, closure_missing, code_not_syncable, decision_invalid, draft_not_syncable,
+    forbidden, is_hash, kind_mismatch, promised_invalid, promised_uploaded, usage, SyncError,
 };
+use napl_store::store_hash::{object_name, ObjectKind};
 use std::collections::{HashMap, HashSet};
 use tokio_postgres::Transaction;
 
+/// A question about many names asks for each of them alone, by the whole key:
+/// `offset 0` keeps the planner from joining the names to all of a project at
+/// once. The project of an edge is a sub-select, so that the planner takes it
+/// for a project of average size, also for one its statistics have not seen,
+/// and reads by name rather than everything the project holds. So what a walk
+/// costs hangs on what it walks.
 const WALK_SQL: &str = "
 with recursive walk (hash) as (
     select $2::text
     union
     select e.dst from walk w
-    join edges e on e.project = $1 and e.src = w.hash and not e.promisable
-    where not exists (select 1 from closed c where c.project = $1 and c.hash = w.hash)
+    cross join lateral (
+        select x.dst from edges x
+        where x.project = (select $1::text) and x.src = w.hash and not x.promisable
+        offset 0
+    ) e
+    where not exists (select 1 from closed c where c.project = (select $1::text) and c.hash = w.hash offset 0)
 )
-select w.hash, o.kind from walk w
-left join objects o on o.project = $1 and o.hash = w.hash";
+select w.hash, (select o.kind from objects o where o.project = (select $1::text) and o.hash = w.hash)
+from walk w";
+
+/// The stored blobs that a tree names as code and nothing names otherwise, among
+/// those the walked trees name and those the move names itself, looked for by
+/// these names.
+const CODE_SQL: &str = "
+select o.hash, o.size from objects o
+where o.project = (select $1::text) and o.kind = 'blob' and o.hash <> $4
+    and o.hash = any (array(
+        select e.dst from unnest($2::text[]) t (hash)
+        cross join lateral (
+            select x.dst from edges x
+            where x.project = (select $1::text) and x.src = t.hash and x.role = 'code'
+            offset 0
+        ) e
+        union
+        select unnest($3::text[])
+    ))
+    and exists (
+        select 1 from edges x where x.project = (select $1::text) and x.dst = o.hash and x.role = 'code' offset 0
+    )
+    and not exists (
+        select 1 from edges x where x.project = (select $1::text) and x.dst = o.hash and x.role <> 'code' offset 0
+    )
+order by o.hash";
+
+/// The same blobs, looked for among those the project has stored. On a project
+/// with nothing complete yet these are the ones the move brought, while its
+/// trees name all its code, of which nothing is stored.
+const CODE_STORED_SQL: &str = "
+select o.hash, o.size from objects o
+where o.project = (select $1::text) and o.kind = 'blob' and o.hash <> $4
+    and exists (
+        select 1 from edges x
+        where x.project = (select $1::text) and x.dst = o.hash and x.role = 'code'
+            and (o.hash = any($3) or x.src = any($2))
+        offset 0
+    )
+    and not exists (
+        select 1 from edges x where x.project = (select $1::text) and x.dst = o.hash and x.role <> 'code' offset 0
+    )
+order by o.hash";
+
+const NOTHING_COMPLETE_SQL: &str = "select not exists (select 1 from closed where project = $1)";
+
+const CODE_NAMED_SQL: &str = "
+select exists (select 1 from edges where project = $1 and dst = $2 and role = 'code')
+    and not exists (select 1 from edges where project = $1 and dst = $2 and role <> 'code')";
 
 const DESCENDS_SQL: &str = "
 with recursive anc (hash) as (
     select $2::text
     union
     select e.dst from anc a
-    join edges e on e.project = $1 and e.src = a.hash and e.role in ('parent', 'event', 'event-parent')
+    cross join lateral (
+        select x.dst from edges x
+        where x.project = (select $1::text) and x.src = a.hash and x.role in ('parent', 'event', 'event-parent')
+        offset 0
+    ) e
 ), goal (hash) as (
-    select coalesce((select dst from edges where project = $1 and src = $3 and role = 'event'), $3::text)
+    select coalesce((select dst from edges where project = (select $1::text) and src = $3 and role = 'event'), $3::text)
 ), own (hash) as (
-    select coalesce((select dst from edges where project = $1 and src = $2 and role = 'event'), $2::text)
+    select coalesce((select dst from edges where project = (select $1::text) and src = $2 and role = 'event'), $2::text)
 )
 select exists (select 1 from anc a, goal g, own o where a.hash = g.hash and g.hash <> o.hash)";
 
@@ -108,10 +171,6 @@ impl Walk {
             .and_then(|(_, kind)| kind.as_deref())
     }
 
-    fn contains(&self, hash: &str) -> bool {
-        self.nodes.iter().any(|(node, _)| node == hash)
-    }
-
     fn of_kind(&self, wanted: &str) -> Vec<String> {
         self.nodes
             .iter()
@@ -121,7 +180,16 @@ impl Walk {
     }
 }
 
+/// How many edges a name has is a guess from statistics that may be older than
+/// everything a push brought. A high guess reads the whole table for each name,
+/// so until the transaction ends no table is read through where an index can
+/// answer.
+pub(crate) async fn by_name(tx: &Transaction<'_>) -> Result<(), SyncError> {
+    set(tx, "enable_seqscan", "off").await
+}
+
 async fn walk_from(tx: &Transaction<'_>, project: &str, next: &str) -> Result<Walk, SyncError> {
+    by_name(tx).await?;
     let rows = tx
         .query(WALK_SQL, &[&project, &next])
         .await
@@ -177,9 +245,13 @@ async fn check_promised(
     if let Some(next) = request.next.as_ref().filter(|next| promised.contains(next)) {
         return Err(promised_invalid(std::slice::from_ref(next)));
     }
+    let walked: HashSet<&String> = walk
+        .into_iter()
+        .flat_map(|walk| walk.nodes.iter().map(|(hash, _)| hash))
+        .collect();
     let reached: Vec<String> = promised
         .iter()
-        .filter(|hash| walk.is_some_and(|walk| walk.contains(hash)))
+        .filter(|hash| walked.contains(hash))
         .cloned()
         .collect();
     if !reached.is_empty() {
@@ -194,6 +266,134 @@ async fn check_promised(
     } else {
         Err(promised_uploaded(&sorted(stored)))
     }
+}
+
+fn policy_of(listed: &Records) -> Option<String> {
+    let named = listed.get(records::POLICY)?.first()?;
+    is_hash(named).then(|| named.clone())
+}
+
+/// The blobs that refs keep as their policy, and those `moving` would. No edge
+/// names them, and what they hold is no code.
+async fn policy_blobs(
+    tx: &Transaction<'_>,
+    project: &str,
+    moving: Option<&Records>,
+) -> Result<HashSet<String>, SyncError> {
+    let rows = tx
+        .query(
+            "select records from refs where project = $1 and records is not null",
+            &[&project],
+        )
+        .await
+        .map_err(db_err)?;
+    let mut kept: HashSet<String> = moving.and_then(policy_of).into_iter().collect();
+    for row in &rows {
+        kept.extend(policy_of(&records::read_text(row.get(0))?));
+    }
+    Ok(kept)
+}
+
+/// Whether a tree names this blob as code and nothing names it otherwise.
+pub async fn names_only_as_code(
+    tx: &Transaction<'_>,
+    project: &str,
+    name: &str,
+) -> Result<bool, SyncError> {
+    if name == object_name(ObjectKind::Blob, b"") {
+        return Ok(false);
+    }
+    let row = tx
+        .query_one(CODE_NAMED_SQL, &[&project, &name])
+        .await
+        .map_err(db_err)?;
+    Ok(row.get(0) && !policy_blobs(tx, project, None).await?.contains(name))
+}
+
+/// Deletes the rows of the blobs among `names` that are still code and nothing
+/// else, and says which went. The byte count is locked first, so an upload that
+/// names one of them otherwise is seen here or comes after.
+pub async fn remove_code(
+    tx: &Transaction<'_>,
+    project: &str,
+    names: &[String],
+) -> Result<Vec<String>, SyncError> {
+    tx.execute(
+        "select 1 from project_usage where project = $1 for update",
+        &[&project],
+    )
+    .await
+    .map_err(db_err)?;
+    let kept = policy_blobs(tx, project, None).await?;
+    let names: Vec<&String> = names.iter().filter(|name| !kept.contains(*name)).collect();
+    let gone: Vec<String> = tx
+        .query(
+            "delete from objects o where o.project = $1 and o.hash = any($2) and o.kind = 'blob' \
+             and not exists (select 1 from edges x where x.project = (select $1::text) and x.dst = o.hash \
+             and x.role <> 'code' offset 0) returning o.hash",
+            &[&project, &names],
+        )
+        .await
+        .map_err(db_err)?
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    tx.execute(
+        "delete from closed where project = $1 and hash = any($2)",
+        &[&project, &gone],
+    )
+    .await
+    .map_err(db_err)?;
+    Ok(gone)
+}
+
+/// Refuses a move whose closure reaches a stored blob by a `code` edge only,
+/// promised or not.
+async fn check_code(
+    tx: &Transaction<'_>,
+    ctx: &CasContext,
+    request: &CasRequest,
+    walk: Option<&Walk>,
+) -> Result<(), SyncError> {
+    let trees = walk.map(|walk| walk.of_kind("tree")).unwrap_or_default();
+    let named: Vec<&String> = request.closure.iter().chain(&request.promised).collect();
+    if trees.is_empty() && named.is_empty() {
+        return Ok(());
+    }
+    let empty = object_name(ObjectKind::Blob, b"");
+    by_name(tx).await?;
+    let nothing_complete: bool = tx
+        .query_one(NOTHING_COMPLETE_SQL, &[&ctx.project])
+        .await
+        .map_err(db_err)?
+        .get(0);
+    let code = if nothing_complete {
+        CODE_STORED_SQL
+    } else {
+        CODE_SQL
+    };
+    let rows = tx
+        .query(code, &[&ctx.project, &trees, &named, &empty])
+        .await
+        .map_err(db_err)?;
+    let mut found: Vec<(String, i32)> = rows.iter().map(|row| (row.get(0), row.get(1))).collect();
+    if found.is_empty() {
+        return Ok(());
+    }
+    let kept = policy_blobs(tx, &ctx.project, request.records.as_ref()).await?;
+    found.retain(|(name, _)| !kept.contains(name));
+    if found.is_empty() {
+        return Ok(());
+    }
+    let names: Vec<String> = found.iter().map(|(name, _)| name.clone()).collect();
+    let mut refused = code_not_syncable(&names);
+    refused.refused_size = Some(
+        found
+            .iter()
+            .map(|(_, size)| u64::try_from(*size).unwrap_or_default())
+            .sum(),
+    );
+    Err(refused)
 }
 
 fn sorted(mut names: Vec<String>) -> Vec<String> {
@@ -490,8 +690,8 @@ fn carries_records_only(kind: RefKind, request: &CasRequest) -> bool {
         && request.next == request.expected
 }
 
-/// Judges the objects a move brings: all there, promised as they may be, of the
-/// kind the ref wants and no draft among them.
+/// Judges the objects a move brings: all there, no code among them, promised as
+/// they may be, of the kind the ref wants and no draft among them.
 async fn judge_objects(
     tx: &Transaction<'_>,
     ctx: &CasContext,
@@ -499,6 +699,7 @@ async fn judge_objects(
     request: &CasRequest,
 ) -> Result<Option<Walk>, SyncError> {
     let walk = check_presence(tx, ctx, request).await?;
+    check_code(tx, ctx, request, walk.as_ref()).await?;
     check_promised(tx, ctx, request, walk.as_ref()).await?;
     if let (Some(next), Some(walk)) = (&request.next, &walk) {
         check_kind(kind, next, walk)?;
@@ -587,6 +788,7 @@ async fn set_records(
             "stale-expected",
         ));
     }
+    check_code(&tx, ctx, request, None).await?;
     check_records(&tx, ctx, RefKind::Branch, request).await?;
     let listed = request.records.clone().unwrap_or_default();
     write_records(&tx, &ctx.project, ref_name, &listed).await?;
@@ -683,6 +885,7 @@ pub async fn cas(
     )
     .await?;
     let done = write_move(&tx, ctx, ref_name, request, walk.as_ref()).await?;
+    merge::owe(&tx, &ctx.org, &ctx.project, done.version).await?;
     still(&tx, who, &ctx.project, Role::moves_refs).await?;
     tx.commit().await.map_err(db_err)?;
     Ok(done)

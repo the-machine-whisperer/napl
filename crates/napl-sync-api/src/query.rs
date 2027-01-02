@@ -1,9 +1,11 @@
 use crate::auth::{random_bytes, Caller};
+use crate::cas::by_name;
 use crate::db::{db_err, scoped};
 use crate::records::{self, Records};
 use crate::refname::{parse_ref, RefKind};
 use crate::server::App;
 use crate::wire::{ref_name_invalid, unavailable, usage, SyncError};
+use napl::store_view::ObjectSource as _;
 use napl_store::store_hash::{
     canonical_json, envelope_bytes, object_name, verify_object, ObjectKind,
 };
@@ -11,9 +13,10 @@ use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt as _};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
 
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -27,35 +30,110 @@ const MAP_FILE: &str = ".q-map.json";
 const DOCUMENT_FILE: &str = ".q-document.json";
 const NO_DIFF: &str = "none";
 const BASE_ABSENT: &str = "absent";
+/// How many evaluations run at once, and how many of them may be one org's.
+const SLOTS: usize = 4;
+const SLOTS_OF_AN_ORG: usize = 2;
+/// How long a question or a page waits for its place before it is refused.
+const SLOT_WAIT: Duration = Duration::from_secs(5);
+
+/// The places for `q` and for pages, and the share of each org in them.
+pub struct QuerySlots {
+    all: Arc<Semaphore>,
+    orgs: Mutex<HashMap<String, Weak<Semaphore>>>,
+}
+
+/// One place, held until it is dropped.
+struct Slot {
+    _of_the_org: OwnedSemaphorePermit,
+    _of_all: OwnedSemaphorePermit,
+}
+
+impl Default for QuerySlots {
+    fn default() -> QuerySlots {
+        QuerySlots {
+            all: Arc::new(Semaphore::new(SLOTS)),
+            orgs: Mutex::default(),
+        }
+    }
+}
+
+impl QuerySlots {
+    /// The share of one org, kept for as long as somebody holds or waits for it.
+    fn share(&self, org: &str) -> Arc<Semaphore> {
+        let mut orgs = self.orgs.lock().unwrap_or_else(PoisonError::into_inner);
+        orgs.retain(|_, share| share.strong_count() > 0);
+        if let Some(share) = orgs.get(org).and_then(Weak::upgrade) {
+            return share;
+        }
+        let share = Arc::new(Semaphore::new(SLOTS_OF_AN_ORG));
+        orgs.insert(org.to_string(), Arc::downgrade(&share));
+        share
+    }
+
+    /// Takes a place of the org's share first, so that no org has more than its
+    /// share waiting among everybody's.
+    async fn take(&self, org: &str) -> Result<Slot, SyncError> {
+        let share = self.share(org);
+        let both = async {
+            let of_the_org = share.acquire_owned().await?;
+            let of_all = self.all.clone().acquire_owned().await?;
+            Ok::<Slot, tokio::sync::AcquireError>(Slot {
+                _of_the_org: of_the_org,
+                _of_all: of_all,
+            })
+        };
+        tokio::time::timeout(SLOT_WAIT, both)
+            .await
+            .map_err(|_| unavailable("every place for a query is taken"))?
+            .map_err(|error| unavailable(error.to_string()))
+    }
+}
 
 const CLOSURE_SQL: &str = "
 with recursive walk (hash) as (
     select $2::text
     union
     select e.dst from walk w
-    join objects o on o.project = $1 and o.hash = w.hash and o.kind <> 'transition'
-    join edges e on e.project = $1 and e.src = w.hash
+    cross join lateral (
+        select x.dst from edges x where x.project = (select $1::text) and x.src = w.hash offset 0
+    ) e
+    where exists (
+        select 1 from objects o
+        where o.project = (select $1::text) and o.hash = w.hash and o.kind <> 'transition'
+        offset 0
+    )
 )
-select w.hash, o.kind,
-    exists (select 1 from edges c where c.project = $1 and c.dst = w.hash and c.role = 'code'),
-    exists (select 1 from edges c where c.project = $1 and c.dst = w.hash and not c.promisable)
-from walk w left join objects o on o.project = $1 and o.hash = w.hash";
+select w.hash, (select o.kind from objects o where o.project = (select $1::text) and o.hash = w.hash),
+    exists (select 1 from edges c where c.project = (select $1::text) and c.dst = w.hash and c.role = 'code' offset 0),
+    exists (select 1 from edges c where c.project = (select $1::text) and c.dst = w.hash and not c.promisable offset 0)
+from walk w";
 
 const RECORDS_SQL: &str = "
 with recursive walk (hash) as (
     select unnest($2::text[])
     union
     select e.dst from walk w
-    join edges e on e.project = $1 and e.src = w.hash and e.role in ('proposal', 'decision', 'prompt')
+    cross join lateral (
+        select x.dst from edges x
+        where x.project = (select $1::text) and x.src = w.hash and x.role in ('proposal', 'decision', 'prompt')
+        offset 0
+    ) e
 )
-select w.hash from walk w join objects o on o.project = $1 and o.hash = w.hash";
+select w.hash from walk w
+where exists (select 1 from objects o where o.project = (select $1::text) and o.hash = w.hash offset 0)";
 
 const MAX_PLACED_PROPOSALS: i64 = 500;
 const PLACED_SQL: &str = "
-select l.dst, p.dst from edges l
-join edges p on p.project = l.project and p.src = l.src and p.role = 'proposal'
-join objects o on o.project = p.project and o.hash = p.dst
-where l.project = $1 and l.role = 'landing' and l.dst = any($2)
+select l.dst, p.dst from unnest($2::text[]) t (hash)
+cross join lateral (
+    select x.src, x.dst from edges x where x.project = (select $1::text) and x.dst = t.hash and x.role = 'landing' offset 0
+) l
+cross join lateral (
+    select x.dst from edges x where x.project = (select $1::text) and x.src = l.src and x.role = 'proposal' offset 0
+) p
+cross join lateral (
+    select y.created_at from objects y where y.project = (select $1::text) and y.hash = p.dst offset 0
+) o
 order by o.created_at desc, p.dst limit $3";
 
 #[derive(Debug, Clone)]
@@ -136,6 +214,7 @@ async fn closure(
         tx.commit().await.map_err(db_err)?;
         return Ok(Closure::default());
     };
+    by_name(&tx).await?;
     let rows = tx
         .query(CLOSURE_SQL, &[&project, &head])
         .await
@@ -865,11 +944,7 @@ pub async fn answer(
     if parse_ref(&reference) != Some(RefKind::Branch) {
         return Err(ref_name_invalid(&reference));
     }
-    let _slot = app
-        .query_slots
-        .acquire()
-        .await
-        .map_err(|error| unavailable(error.to_string()))?;
+    let _slot = app.query_slots.take(&who.org).await?;
     let found = closure(app, who, project, &reference).await?;
     let dir = laid_down(found).await?;
     evaluate(&app.settings.query, &dir.0, "evaluate", &expr).await
@@ -901,11 +976,7 @@ pub async fn view(
     {
         return Err(ref_name_invalid(name));
     }
-    let _slot = app
-        .query_slots
-        .acquire()
-        .await
-        .map_err(|error| unavailable(error.to_string()))?;
+    let _slot = app.query_slots.take(&who.org).await?;
     let mut found = closure(app, who, project, reference).await?;
     let since = match base {
         None => NO_DIFF.to_string(),
@@ -983,12 +1054,38 @@ fn failed(error: napl::error::CompilerError) -> (i32, String) {
     (napl::error::outcome_exit_code(error.code), error.detail)
 }
 
+/// A transition names the state it installed by the name the store gives it, and
+/// not by the one the copy laid down here gives it, so the reasons of a pending
+/// module are read under the stored name.
+fn stored_reasons(
+    dir: &Path,
+    renamed: &Map<String, Value>,
+    state: &mut Value,
+) -> napl::error::Result<()> {
+    let store = napl::disk::open(dir);
+    let Some(head) = store.head()? else {
+        return Ok(());
+    };
+    let stored = renamed.get(&head).and_then(Value::as_str).unwrap_or(&head);
+    let states = napl::compile::head_states(&store, Some(stored))?;
+    let installs = napl::compile::install_index(&store, Some(stored))?;
+    let sources = napl::scrub::sources(dir)?;
+    let target = napl::target::builtin_target(state["target"].as_str().unwrap_or_default())?;
+    let rows = state["modules"].as_array_mut().into_iter().flatten();
+    for row in rows.filter(|row| row["pending"] == true && row.get("kind").is_none()) {
+        let module = row["module"].as_str().unwrap_or_default().to_string();
+        let frontier = BTreeSet::from([module.clone()]);
+        let verdict = napl::compile::verdict(
+            &store, &sources, &target, &module, &states, &installs, &frontier, false,
+        )?;
+        let (reason, reasons, _) = verdict.json_fields(true);
+        row["pendingReason"] = reason;
+        row["pendingReasons"] = reasons;
+    }
+    Ok(())
+}
+
 fn document_of(dir: &Path) -> Result<(Value, Map<String, Value>), (i32, String)> {
-    let mut document =
-        napl::document::build_document_for(dir, false, napl::records::Audience::Shared)
-            .map_err(failed)?;
-    document["state"]["awaitingDirection"] =
-        Value::Array(napl::verdicts::awaiting_on_spec(dir).map_err(failed)?);
     let map: Value = std::fs::read(dir.join(MAP_FILE))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -999,9 +1096,15 @@ fn document_of(dir: &Path) -> Result<(Value, Map<String, Value>), (i32, String)>
             .cloned()
             .unwrap_or_default()
     };
-    let renamed = object("renamed");
+    let (renamed, promised) = (object("renamed"), object("promised"));
+    let mut document =
+        napl::document::build_document_for(dir, false, napl::records::Audience::Shared)
+            .map_err(failed)?;
+    stored_reasons(dir, &renamed, &mut document["state"]).map_err(failed)?;
+    document["state"]["awaitingDirection"] =
+        Value::Array(napl::verdicts::awaiting_on_spec(dir).map_err(failed)?);
     restore(&mut document, &renamed);
-    mark_promised(&mut document, &object("promised"));
+    mark_promised(&mut document, &promised);
     Ok((document, renamed))
 }
 

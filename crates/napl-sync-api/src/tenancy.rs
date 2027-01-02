@@ -1,4 +1,6 @@
-use crate::auth::{ask, mint_token, principal_ok, still, token_hash, Caller, Role, GRANTS};
+use crate::auth::{
+    ask, mint_token, principal_ok, still, token_hash, Caller, Credential, Role, GRANTS,
+};
 use crate::db::{db_err, scoped, Conn, Db};
 use crate::hold::{self, Access};
 use crate::invitation;
@@ -6,8 +8,8 @@ use crate::locks::{self, Ended};
 use crate::policy::{self, DEFAULT_PROTECTED, MAX_POLICY_BYTES};
 use crate::server::App;
 use crate::wire::{
-    ended_but, forbidden, last_owner, policy_invalid, too_many_tokens, unauthenticated, usage,
-    SyncError,
+    ended_but, forbidden, last_owner, policy_invalid, tokens_in_a_row, too_many_tokens,
+    unauthenticated, usage, SyncError,
 };
 use serde_json::{json, Map, Value};
 use tokio_postgres::Transaction;
@@ -15,6 +17,9 @@ use tokio_postgres::Transaction;
 const MAX_GRANT_SECONDS: u64 = 366 * 24 * 3600;
 const MAX_PROTECTED: usize = 32;
 const LIVE_TOKENS: i64 = 1000;
+/// How long a row of tokens, each made with the one before, may be. Every token
+/// carries the numbers of those before it, and each request reads them.
+const TOKENS_IN_A_ROW: usize = 100;
 
 pub(crate) fn owner(who: &Caller) -> Result<(), SyncError> {
     match who.role {
@@ -202,6 +207,28 @@ pub(crate) fn allow(body: &Map<String, Value>, fields: &[&str]) -> Result<(), Sy
     }
 }
 
+/// The numbers of the tokens a new one is made with, the oldest first: none for
+/// a person. What is revoked meanwhile stays among them, so a token made beside
+/// a revocation is born ended.
+async fn made_with(tx: &Transaction<'_>, who: &Caller) -> Result<Vec<i64>, SyncError> {
+    let Credential::Grant { hash, .. } = &who.credential else {
+        return Ok(Vec::new());
+    };
+    let row = tx
+        .query_opt(
+            "select lineage || branch from grants where hash = $1",
+            &[&hash],
+        )
+        .await
+        .map_err(db_err)?
+        .ok_or_else(unauthenticated)?;
+    let lineage: Vec<i64> = row.get(0);
+    if lineage.len() >= TOKENS_IN_A_ROW {
+        return Err(tokens_in_a_row(TOKENS_IN_A_ROW));
+    }
+    Ok(lineage)
+}
+
 pub async fn mint(
     app: &App,
     who: &Caller,
@@ -228,10 +255,11 @@ pub async fn mint(
     still_owner(&tx, who, project).await?;
     hold::require(&tx, project, Access::Write).await?;
     room_for_a_grant(&tx, project).await?;
+    let lineage = made_with(&tx, who).await?;
     let standing = stand_grants(&tx, &who.org, project, root).await?;
     tx.execute(
-        "insert into grants (hash, org, project, role, created_by, root, standing, expires_at) \
-         values ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8::float8))",
+        "insert into grants (hash, org, project, role, created_by, root, standing, expires_at, lineage) \
+         values ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8::float8), $9)",
         &[
             &token_hash(&token),
             &who.org,
@@ -241,6 +269,7 @@ pub async fn mint(
             &root,
             &standing,
             &lifetime,
+            &lineage,
         ],
     )
     .await
@@ -605,7 +634,8 @@ pub async fn set_policy(
     Ok((200, policy_body(&after)))
 }
 
-/// The first part of revoking a project token by itself.
+/// The first part of revoking a project token by itself: it takes away the
+/// token and its branch, two rows, and with the branch everything made with it.
 pub(crate) async fn end_grant(
     db: &Db,
     org: &str,
@@ -614,9 +644,13 @@ pub(crate) async fn end_grant(
 ) -> Result<Ended<()>, SyncError> {
     let mut conn = db.conn().await?;
     let tx = scoped(&mut conn, org).await?;
-    tx.execute("delete from grants where hash = $1", &[&hash])
-        .await
-        .map_err(db_err)?;
+    tx.execute(
+        "with gone as (delete from grants where hash = $1 returning branch) \
+         delete from grant_branches where id in (select branch from gone)",
+        &[&hash],
+    )
+    .await
+    .map_err(db_err)?;
     tx.commit().await.map_err(db_err)?;
     Ok(Ended {
         answer: (),

@@ -26,6 +26,7 @@ pub struct Fetched {
 
 pub fn fetch(remote: &Remote<'_>, store: &Path, root: &str) -> Result<Fetched> {
     let downloaded: RefCell<BTreeSet<String>> = RefCell::new(BTreeSet::new());
+    let gone: RefCell<Option<String>> = RefCell::new(None);
     let mut local = local_loader(store);
     let closure = walk(
         &[root.to_string()],
@@ -36,11 +37,19 @@ pub fn fetch(remote: &Remote<'_>, store: &Path, root: &str) -> Result<Fetched> {
             let bytes = remote.fetch(name)?;
             if bytes.is_some() {
                 downloaded.borrow_mut().insert(name.to_string());
+            } else {
+                gone.replace(Some(name.to_string()));
             }
             Ok(bytes)
         },
         Gaps::Fail,
-    )?;
+    )
+    .map_err(|failure| match gone.borrow().as_deref() {
+        Some(name) if failure.detail.contains(name) => integrity(format!(
+            "object {name} is referenced but not stored: the server no longer has it; run `napl-sync push --recheck` in a checkout that holds it"
+        )),
+        _ => failure,
+    })?;
     Ok(Fetched {
         closure,
         remote_only: downloaded.into_inner(),
