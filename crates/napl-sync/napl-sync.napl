@@ -37,7 +37,7 @@ Every command prints one JSON object, canonical, with `v` 1 and `outcome`, on st
 - `napl-sync logout [--server <url>]` revokes every sign-in of the server and removes them locally, also when the server is unreachable, in which case the outcome is `unavailable` with `removed: true`. Outcome `logged-out`, with `removed`, `revoked`, true only when the server revoked every one, and `signIns`, how many there were.
 - `napl-sync whoami [--server <url>]` answers the principal and project roles of `GET /v1/auth/me`, as `principal` and `projects`, when the server has one sign-in. With several it answers `signIns`, oldest first, one `{principal, projects}` each; one that cannot be asked is `{principal, outcome, detail}`, and when none can be, the command ends with the first of those failures.
 - `napl-sync link --project <id> [--server <url>]` writes the committed file `.napl/remote.json`, `{"v":1,"server","project"}`, which holds no secret, and adds `sync-state.json` to `.napl/.gitignore`. Outcome `linked`.
-- `napl-sync push [--dry-run]`, `napl-sync pull` and `napl-sync run [--interval <seconds>]` are described below.
+- `napl-sync push [--dry-run] [--recheck]`, `napl-sync pull` and `napl-sync run [--interval <seconds>]` are described below.
 - `napl-sync web [--server <url>] [--project <id>]` asks `POST /v1/auth/web-links` for a single-use sign-in link to the web read surface, naming the project given, else the project this workspace is linked to on that server, else none. It prints the address to standard error and answers `url`, `expiresIn`, `server` and `project` when one was named, with the outcome `web-link`. It opens nothing.
 - `napl-sync invite --principal <id> --role <role>` asks `POST /v1/p/{project}/invitations` with `{principal, role}` for the linked project and answers `url`, `expiresIn`, `principal`, `role`, `server` and `project`, with the outcome `invited`. The service decides which roles and which callers are allowed.
 - `napl-sync token --role <role> [--expires-in <seconds>]` mints a project token with `POST /v1/p/{project}/tokens` and answers `token`, `role`, `server` and `project`, with the outcome `token-minted`. This answer is the only place the token appears: it is neither stored nor printed anywhere else.
@@ -97,7 +97,7 @@ They read and write no credential, never refresh, and end a 401 in `unauthentica
 
 ## filter
 
-`Filter` is `dyn Fn(&str) -> Vec<String>`: it answers the names of the rules that block the text, and an empty answer passes. The shipped `main` passes `for_invocation`, which scans with `napl-redact` under the configuration in the workspace's `.napl/redact.json` and blocks on hits of the classes `secret`, `private-key` and `deny`; the other classes do not block, because request bodies are mostly hashes. A redaction configuration that does not load blocks every body with the rule `redact-config-invalid`. A caller of the library that passes no filter gets `filter-absent` from `push` and `run` before they read the workspace or reach the network. Every body is scanned as raw text, and a JSON body also as its decoded strings, so escaping hides nothing. A hit stops the push with outcome `secret-detected`, whose `findings` name each object, its kind, the rules and, for a module's prompt, the module. Every object of the push that no hosted branch is known to hold, records included, is scanned before the first request with a body; an object the server turns out to lack is scanned before anything is uploaded. A push that the filter or the size limit stops has uploaded nothing and moved nothing: every check, of decisions, landing records and proposals too, and of the compare-and-swap of the branch, comes before the first upload.
+`Filter` is `dyn Fn(&str) -> Vec<String>`: it answers the names of the rules that block the text, and an empty answer passes. The shipped `main` passes `for_invocation`, which scans with `napl-redact` under the configuration in the workspace's `.napl/redact.json` and blocks on hits of the classes `secret`, `private-key` and `deny`; the other classes do not block, because request bodies are mostly hashes. A redaction configuration that does not load blocks every body with the rule `redact-config-invalid`. A caller of the library that passes no filter gets `filter-absent` from `push` and `run` before they read the workspace or reach the network. Every body is scanned as raw text, and a JSON body also as its decoded strings, so escaping hides nothing. A hit stops the push with outcome `secret-detected`, whose `findings` name each object, its kind, the rules and, for a module's prompt, the module. Every object of the push that no hosted branch is known to hold, records included, is scanned before the first request with a body; an object the server turns out to lack is scanned before anything is uploaded. A push that the filter or the size limit stops has uploaded nothing and moved nothing: every check, of decisions, landing records and proposals too, and of the compare-and-swap of the branch, comes before the first upload. The one exception is a repair (see `a server that lost an object`), which is known only after a compare-and-swap has been refused: what it sends is scanned and held to the limit before it is sent, and a hit leaves the branch where it was, with the earlier uploads of the push standing.
 
 ## push
 
@@ -113,6 +113,12 @@ A landing goes with its evidence. For every transition the push adds to its bran
 
 The service counts an upload of a decision as the uploader's own approval, so the client says which decisions are. A decision is uploaded plainly only when this machine made it: `napl` keeps a file named after it in its private data directory for the workspace, under `decisions/`, which no commit can carry. Every other decision, a teammate's that came with git, is uploaded with `relayed=true` and approves nothing in the name of whoever pushes it. Decisions are the first that is uploaded, before the branch and whether or not their proposal is approved, so a reviewer who may upload nothing else still records an approval; a proposal such a caller may not upload is reported `decision-only`. The decisions attested to a server are kept in `sync-state.json` and are not sent again. `napl` keeps that private file for an approval, a rejection, an edit, a drift direction or a policy decision a person made through `napl review`, the editor or an elicitation, and never for an auto-policy, imported, pulled or CI one.
 
+## a server that lost an object
+
+A server can lose what it once held, and the client, which asks only about what is new, would not find out by asking. When a compare-and-swap is answered `closure-missing`, `src/repair.rs` takes the objects the answer names, sends those among them that this push may send, whether or not they were asked about before and whatever the memory says, and makes the same swap once more. It does this once for each swap, that of a branch, of records alone and of a proposal. What a push may send is the closure of the head and of the bases of pending proposals, the records of the store with what they name, and the decisions and proposals of the branch. A code blob or anything else outside it is never sent, whatever the server names. The secret filter and the size limit see each object before it is sent, and a `forbidden` upload leaves the object out. When the second swap is refused the same way, the push ends there as `refused` with `closure-missing`, and the `detail` names what is missing and says whether this checkout has anything to send for it. What the repair sends of the closure is counted in `uploaded` and `uploadedBytes`.
+
+A server that kept the mark of completeness of a lost object answers every swap as before, and only `push --recheck` finds the loss.
+
 ## uploads
 
 `src/upload.rs` and `src/remote.rs` send. The answer to `GET refs` of a server that takes several objects in one request holds `batch`, `{"maxObjects","maxBytes"}`, and the client never tries the route on a server that does not say it. The client holds both numbers to its own ceilings, 64 objects and 16 MiB and 64 KiB. It then sends everything a push uploads by `POST /v1/p/{project}/objects`, as `application/octet-stream`, in as few requests as the limits allow: the decisions, the records the server lacks, the closure, the landing records and the prompts and objects of the pending proposals, in this order and each name once. A body is one part after the other, `name SP length [SP "relayed"] LF bytes`, and the answer `results`, one `{"name","status","body"}` for each part in order, whose `body` is what a PUT of it would have answered. A request has 60 seconds and 2 seconds more for each object, since the server does not bound the time it takes over one. One whose answer does not come ends the push as `unavailable`, and what the requests before it answered stands, decisions attested among it; the server keeps an object it was storing at the hang-up, so the next push asks again and sends only what is absent, beside what it sends without asking.
@@ -124,6 +130,8 @@ Each result means what the answer of that PUT means, and is read in the order ab
 `src/known.rs` says what the server holds without being asked, and `objects:missing` names only the rest, in parts of 10,000. Held for certain is what the values of the hosted refs that this store has lead to by edges a swap walks: every edge the walk of the client follows as required, the attribution record of a compiled module state, and a proposal's base and prompts. Held too is what the hosted records of the branch name. Code blobs, surfaces, receipts and other promised names are asked about only for an object that is not held for certain, which is one the push may upload and must declare them for.
 
 An object that hangs from another by an edge no swap walks, such as the body of a prompt that an attribution record was proven against, or the decisions and proposals a provenance names, may be held only as promised. It is asked about until the server has confirmed it, by not naming it missing or by taking its upload. The confirmed names are kept in `sync-state.json` as `verified`, for each server and project, and one of them is left out only while something held still leads to it. This memory never answers for an object that the new head, a pending proposal or a record file of the swap needs. A file that is gone, cannot be read or speaks of another server costs one question and no error. With no hosted ref known, nothing is held and the push asks about the whole closure.
+
+`push --recheck` asks about everything the branch reaches, as a client without a memory and without a hosted head would: nothing is held because a hosted ref, a hosted record or `verified` says so, and the closure of the head and every record of the store are asked about even when neither moved. Every one of them is scanned first, and what the server lacks is sent. When the branch does not move and the records are as they were, nothing is swapped, and the answer is `pushed` if anything was sent.
 
 ## records
 
@@ -143,7 +151,7 @@ The service reports the conflicts it predicts for a ref in the blob at `conflict
 
 ## pull
 
-`pull` fetches the closure of the hosted branch into the local store, checking every object against its name and publishing children before parents, so an interrupted pull leaves no object pointing at nothing. It takes the store's publication lock (`napl_store::store_io::PUBLISH_LOCK`, stolen from a dead holder by pid) after the download and holds it while it writes the objects the store lacks, the ones it already held during the walk included, and records the hosted head, so no `napl` sweep or repack falls between; `napl` keeps the recorded head as a root until it is merged. A push that fetches, because the hosted branch moved, does the same. It never moves `HEAD` and never touches the working tree. Code blobs are not fetched, because the service does not hold them; git brings them when the branch is merged.
+`pull` fetches the closure of the hosted branch into the local store, checking every object against its name and publishing children before parents, so an interrupted pull leaves no object pointing at nothing. An object of that closure which the server answers `object-absent` for ends it in `store-integrity`, and the `detail` says to run `napl-sync push --recheck` in a checkout that holds it. A push that fetches says the same. It takes the store's publication lock (`napl_store::store_io::PUBLISH_LOCK`, stolen from a dead holder by pid) after the download and holds it while it writes the objects the store lacks, the ones it already held during the walk included, and records the hosted head, so no `napl` sweep or repack falls between; `napl` keeps the recorded head as a root until it is merged. A push that fetches, because the hosted branch moved, does the same. It never moves `HEAD` and never touches the working tree. Code blobs are not fetched, because the service does not hold them; git brings them when the branch is merged.
 
 `push` and `pull` record what they saw in `.napl/sync-state.json`, `{"v":1,"branch","local","remote","relation":"same|ahead|behind|diverged","attested"?,"verified"?}`, which is local and git-ignored, for `napl status` to read.
 
@@ -277,6 +285,36 @@ expect: { outcome: [pushed, pushed, unavailable] }
 name: a push that the filter or the size limit stops has sent nothing
 given: { over: [prompt, decision, landing-record, proposal], secret: [object-the-server-lacks, proposal], server: [batch, no-batch] }
 expect: { uploads: 0, swaps: 0 }
+:::
+
+::: test
+name: a swap answered closure-missing sends what is named and is made once more
+given: { lost: module-state-of-the-hosted-head, server: [batch, no-batch] }
+expect: { swaps: 2, outcome: pushed, restored: true }
+:::
+
+::: test
+name: a swap answered closure-missing again ends there and code is never sent
+given: { server_names: [module-state, code-blob], always: true }
+expect: { exit: 33, swaps: 2, code_sent: false, detail: names-what-it-cannot-send }
+:::
+
+::: test
+name: recheck asks about all the branch reaches and sends what is gone
+given: { lost: [module-state, provenance, decision], command: push --recheck }
+expect: { plain_push: up-to-date, recheck: pushed, swaps: 0 }
+:::
+
+::: test
+name: the filter and the size limit see what a repair sends before it is sent
+given: { lost: [marked-prompt, prompt-over-16-MiB], command: [push, push --recheck] }
+expect: { exit: [32, 23], lost_object_sent: false }
+:::
+
+::: test
+name: a pull of an object the server no longer has names recheck
+given: { lost: module-state, command: pull }
+expect: { exit: 25, detail: [object-name, napl-sync push --recheck] }
 :::
 
 ::: test

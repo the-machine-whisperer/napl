@@ -6,6 +6,7 @@ use serde_json::{json, Map, Value};
 use crate::closure::{head_of, is_ancestor, local_loader, relate, walk, Closure, Gaps, Relation};
 use crate::contract::require_current;
 use crate::filter::{scan, Filter};
+use crate::http::Payload;
 use crate::known::{knowledge, AtHand, Evidence};
 use crate::landings::{landings, Landings};
 use crate::objects::{Object, MAX_OBJECT_BYTES};
@@ -16,12 +17,15 @@ use crate::proposals::{plan, Plan, Proposal};
 use crate::pull::{fetch, hold_publication, publish};
 use crate::records::{self, Records};
 use crate::remote::{cas_body, missing_body, CasOutcome, Listing, Parcel, Remote};
+use crate::repair::Repair;
 use crate::upload::{forbidden, Uploads};
 use crate::workspace::Workspace;
 
 const REASON: &str = "napl-sync push";
 const MAX_HINTED: usize = 25_000;
 const DEFAULT_BRANCHES: [&str; 2] = ["branches/main", "branches/master"];
+
+type Swap<'a> = dyn FnMut(&str, &Payload) -> Result<CasOutcome> + 'a;
 
 fn moved(relation: Relation, local: &str, current: Option<&str>) -> Failure {
     let outcome = match relation {
@@ -126,7 +130,11 @@ fn module_names(closure: &Closure) -> BTreeMap<String, String> {
     names
 }
 
-fn finding(filter: &Filter, found: &Object, modules: &BTreeMap<String, String>) -> Option<Value> {
+pub(crate) fn finding(
+    filter: &Filter,
+    found: &Object,
+    modules: &BTreeMap<String, String>,
+) -> Option<Value> {
     let rules = scan(filter, found.payload());
     (!rules.is_empty()).then(|| {
         let mut entry = json!({"object": found.name, "kind": found.kind.as_wire(), "rules": rules});
@@ -143,6 +151,10 @@ fn text_finding(filter: &Filter, label: &str, text: &str) -> Option<Value> {
 }
 
 fn blocked(findings: Vec<Value>) -> Result<()> {
+    refusal(findings, "nothing was sent")
+}
+
+pub(crate) fn refusal(findings: Vec<Value>, unsent: &str) -> Result<()> {
     if findings.is_empty() {
         return Ok(());
     }
@@ -159,15 +171,12 @@ fn blocked(findings: Vec<Value>) -> Result<()> {
     Err(Failure::new(
         "secret-detected",
         EXIT_SECRET,
-        format!(
-            "the secret filter matched {}; nothing was sent",
-            named.join(", ")
-        ),
+        format!("the secret filter matched {}; {unsent}", named.join(", ")),
     )
     .with("findings", Value::Array(findings)))
 }
 
-fn within_limit(found: &Object) -> Result<()> {
+pub(crate) fn within_limit(found: &Object) -> Result<()> {
     if found.envelope.len() <= MAX_OBJECT_BYTES {
         return Ok(());
     }
@@ -191,7 +200,7 @@ fn promised_by(closure: &Closure, holds: impl Fn(&str) -> bool) -> BTreeSet<Stri
         .collect()
 }
 
-fn relayed(object: &Object, own: &BTreeSet<String>) -> bool {
+pub(crate) fn relayed(object: &Object, own: &BTreeSet<String>) -> bool {
     object.kind == ObjectKind::Decision && !own.contains(&object.name)
 }
 
@@ -215,7 +224,7 @@ fn pending_uploads<'a>(plan: &'a Plan, refs: &BTreeMap<String, String>) -> Vec<&
 
 fn push_proposal(
     uploads: &Uploads<'_, '_>,
-    remote: &Remote<'_>,
+    swap: &mut Swap<'_>,
     proposal: &Proposal,
     hosted: Option<String>,
     promised: &[String],
@@ -249,7 +258,7 @@ fn push_proposal(
             REASON,
             None,
         );
-        match remote.cas(&ref_name, &body)? {
+        match swap(&ref_name, &body)? {
             CasOutcome::Moved => return Ok("pushed"),
             CasOutcome::Conflict { current } if current.as_ref() == Some(&next) => {
                 return Ok("up-to-date")
@@ -262,7 +271,7 @@ fn push_proposal(
 
 fn sync_proposals(
     uploads: &Uploads<'_, '_>,
-    remote: &Remote<'_>,
+    swap: &mut Swap<'_>,
     plan: &Plan,
     refs: &BTreeMap<String, String>,
     promised: &[String],
@@ -274,7 +283,7 @@ fn sync_proposals(
         let result = if hosted.as_ref() == Some(&proposal.object.name) {
             "up-to-date"
         } else {
-            push_proposal(uploads, remote, proposal, hosted, promised)?
+            push_proposal(uploads, swap, proposal, hosted, promised)?
         };
         done.push(json!({"id": proposal.id, "ref": ref_name, "result": result}));
     }
@@ -285,7 +294,7 @@ fn sync_proposals(
                 continue;
             };
             let body = cas_body(Some(value), None, &[], &[], &[], REASON, None);
-            let result = match remote.cas(&ref_name, &body) {
+            let result = match swap(&ref_name, &body) {
                 Ok(CasOutcome::Moved) => "removed",
                 Ok(CasOutcome::Conflict { .. }) => "abandoned",
                 Err(failure) if rejected && forbidden(&failure) => "forbidden",
@@ -309,6 +318,7 @@ pub fn push(
     remote: &Remote<'_>,
     filter: &Filter,
     dry_run: bool,
+    recheck: bool,
 ) -> Result<(&'static str, Map<String, Value>)> {
     let name = workspace.branch()?;
     let store = workspace.store();
@@ -344,7 +354,7 @@ pub fn push(
     let mirrored = records::merged(&held, &listed);
     let changed_records = mirrored != listed && records::mirrorable(&mirrored);
     let pending = pending_uploads(&plan, &refs);
-    let roots: Vec<String> = moving
+    let roots: Vec<String> = (moving || recheck)
         .then(|| branch.head.clone())
         .into_iter()
         .chain(pending.iter().map(|proposal| proposal.base.clone()))
@@ -367,7 +377,7 @@ pub fn push(
     let fresh: BTreeSet<&str> = closure
         .objects
         .iter()
-        .filter(|found| !known.contains(&found.name))
+        .filter(|found| recheck || !known.contains(&found.name))
         .map(|found| found.name.as_str())
         .collect();
     let landings = if moving {
@@ -405,7 +415,7 @@ pub fn push(
             decided.insert(&decision.name, decision);
         }
     }
-    let recorded: Vec<&Object> = if changed_records {
+    let recorded: Vec<&Object> = if changed_records || recheck {
         held.objects.iter().collect()
     } else {
         Vec::new()
@@ -431,8 +441,9 @@ pub fn push(
             .chain(&landings.records)
             .chain(decided.values().copied())
             .chain(recorded.iter().copied().filter(|found| {
-                !known.contains(&found.name)
-                    && !listed.values().any(|names| names.contains(&found.name))
+                recheck
+                    || (!known.contains(&found.name)
+                        && !listed.values().any(|names| names.contains(&found.name)))
             }))
             .filter_map(|found| finding(filter, found, &modules)),
     );
@@ -466,7 +477,7 @@ pub fn push(
     let mut upload: Vec<&Object> = Vec::new();
     let mut mirrored_uploads: Vec<&Object> = Vec::new();
     let mut learned: Option<(BTreeSet<String>, Vec<String>)> = None;
-    if !closure.objects.is_empty() || changed_records {
+    if !closure.objects.is_empty() || !recorded.is_empty() || changed_records {
         let at_hand: AtHand<'_> = closure
             .objects
             .iter()
@@ -475,11 +486,12 @@ pub fn push(
             .map(|found| (found.name.as_str(), found))
             .collect();
         let listed_names: BTreeSet<String> = listed.values().flatten().cloned().collect();
+        let nothing = BTreeSet::new();
         let server = knowledge(
             Evidence {
-                hosted: refs.values().cloned().collect(),
-                listed: listed_names.clone(),
-                remembered: &remembered,
+                hosted: refs.values().filter(|_| !recheck).cloned().collect(),
+                listed: listed_names.iter().filter(|_| !recheck).cloned().collect(),
+                remembered: if recheck { &nothing } else { &remembered },
                 roots: roots.clone(),
                 filed: mirrored.values().flatten().cloned().collect(),
             },
@@ -654,6 +666,32 @@ pub fn push(
         workspace.write_attested(&remote_key, attested)?;
     }
     refused?;
+    let repair = Repair {
+        remote,
+        batch,
+        filter,
+        own: &own,
+        modules: &modules,
+        store: &store,
+        head: &branch.head,
+        closure: &closure,
+        beside: landings
+            .records
+            .iter()
+            .chain(&landings.decisions)
+            .chain(&held.objects)
+            .chain(&plan.own)
+            .chain(plan.pending.iter().flat_map(|proposal| {
+                proposal
+                    .prompts
+                    .iter()
+                    .chain([&proposal.object])
+                    .chain(&proposal.decisions)
+            }))
+            .collect(),
+    };
+    let mut resent = BTreeSet::new();
+    let mut swap_mending = |name: &str, body: &Payload| repair.swap(name, body, &mut resent);
     let mut uploaded = 0;
     let mut uploaded_bytes = 0;
     let mut declared = 0;
@@ -680,7 +718,7 @@ pub fn push(
     if moving {
         declared = declare.len();
         let body = swap(mirroring.then_some(&mirrored));
-        match remote.cas(&branch.ref_name, &body)? {
+        match swap_mending(&branch.ref_name, &body)? {
             CasOutcome::Moved => {}
             CasOutcome::Conflict { current } if current.as_ref() == Some(&branch.head) => {
                 mirroring = false;
@@ -691,7 +729,7 @@ pub fn push(
             }
         }
     } else if mirroring {
-        match remote.cas(&branch.ref_name, &records_alone()) {
+        match swap_mending(&branch.ref_name, &records_alone()) {
             Ok(CasOutcome::Moved) => {}
             Ok(CasOutcome::Conflict { .. }) => mirroring = false,
             Err(failure) if forbidden(&failure) => mirroring = false,
@@ -699,19 +737,30 @@ pub fn push(
         }
     }
     workspace.write_sync_state(&branch.name, Some(&branch.head), Some(&branch.head), "same")?;
-    let proposals = sync_proposals(&uploads, remote, &plan, &refs, &unheld)
+    let proposals = sync_proposals(&uploads, &mut swap_mending, &plan, &refs, &unheld)
         .map_err(|failure| failure.with("branchMoved", json!(moving)))?;
+    for found in closure
+        .objects
+        .iter()
+        .filter(|found| resent.contains(&found.name) && !uploading.contains(found.name.as_str()))
+    {
+        uploaded += 1;
+        uploaded_bytes += found.envelope.len();
+    }
+    let rechecked = recheck && (uploaded > 0 || !sent.is_empty());
     if let Some((after, confirmed)) = learned {
         let mut verified = remembered.clone();
         verified.retain(|name| !missing.contains(name));
         verified.extend(confirmed);
         verified.extend(uploads.into_accepted());
+        verified.extend(resent);
         verified.retain(|name| !after.contains(name));
         if verified != remembered {
             workspace.write_verified(&remote_key, verified)?;
         }
     }
     let changed = moving
+        || rechecked
         || mirroring
         || proposals
             .iter()

@@ -75,6 +75,11 @@ branch you have checked out, fast-forward only. A pull brings records back and n
 your store head or touches your files. What goes, and what never does, is in
 [data flow](/docs/data-flow#what-a-sync-would-send).
 
+If the server has lost something it held, a push that needs it sends it again by itself. A loss
+no push needs shows in `pull`, which ends with `store-integrity` (exit code 25) and says to run
+`napl-sync push --recheck`. That asks the server about everything the branch reaches and sends
+what it lacks. Run it in a checkout that holds the object.
+
 A push asks the server only about what the hosted refs do not already show it to hold, so what
 it asks and uploads follows the change and not the length of the history. A server that takes
 several objects in one request gets them together. Any other gets one request for each object.

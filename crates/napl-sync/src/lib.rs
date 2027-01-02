@@ -17,6 +17,7 @@ pub mod pull;
 pub mod push;
 pub mod records;
 pub mod remote;
+mod repair;
 pub mod runner;
 pub mod service;
 pub mod signins;
