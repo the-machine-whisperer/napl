@@ -15,7 +15,7 @@ const released = (days: number) => new Date(Date.now() - days * 86_400_000).toIS
 const announced = (headers: Headers) =>
   /^@\d+$/.test(headers.get('deprecation') ?? '') && (headers.get('link') ?? '').includes('rel="deprecation"')
 
-function listen(server: Server): Promise<number> {
+export function listen(server: Server): Promise<number> {
   return new Promise((resolve) =>
     server.listen(0, '127.0.0.1', () => {
       const address = server.address()

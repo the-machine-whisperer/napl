@@ -21,7 +21,7 @@
   "health": {
     "maxCyclomatic": 20,
     "maxCrap": 30,
-    "ignore": ["scripts/verify/**", "scripts/eval/**", "scripts/corpus/**"]
+    "ignore": ["scripts/accept/**", "scripts/verify/**", "scripts/eval/**", "scripts/corpus/**"]
   },
   "rules": {
     "unused-exports": "warn",

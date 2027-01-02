@@ -1,18 +1,10 @@
 import {spawn, spawnSync} from 'node:child_process'
 import {cpSync, mkdirSync, readFileSync} from 'node:fs'
-import {createServer, request as forward, type IncomingMessage, type Server} from 'node:http'
+import {createServer, request as forward, type IncomingMessage} from 'node:http'
 import {join} from 'node:path'
 import {atSignal} from '../verify/migrate-processes.ts'
+import {listen} from '../verify/version-skew-hosted.ts'
 import {commitAll, must, parse, put, run, text, Undecided, type Env, type Rig} from './rig.ts'
-
-function listen(server: Server): Promise<number> {
-  return new Promise((resolve) =>
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address()
-      resolve(typeof address === 'object' && address ? address.port : 0)
-    }),
-  )
-}
 
 async function freePort(): Promise<number> {
   const probe = createServer()
