@@ -1,3 +1,4 @@
+use napl_store::store_hash::ObjectKind;
 use serde_json::{json, Map, Value};
 
 pub const CONTRACT_VERSION: u32 = napl::version::CONTRACT_VERSION;
@@ -168,11 +169,24 @@ pub fn envelope_invalid(detail: impl Into<String>) -> SyncError {
     SyncError::new(422, "envelope-invalid", detail)
 }
 
+/// Names the kind only when the store knows it: the answer holds no other text
+/// of the object.
 pub fn kind_not_syncable(kind: &str) -> SyncError {
+    let (kind, detail) = match ObjectKind::from_wire(kind) {
+        Some(_) => (kind, format!("kind {kind} is not synced for this project")),
+        None => (
+            "unknown",
+            "the kind is unknown and is not synced".to_string(),
+        ),
+    };
+    SyncError::new(422, "kind-not-syncable", detail).with("kind", json!(kind))
+}
+
+pub fn body_not_syncable(kind: &str) -> SyncError {
     SyncError::new(
         422,
-        "kind-not-syncable",
-        format!("kind {kind} is not synced for this project"),
+        "member-not-syncable",
+        format!("the {kind} is not a JSON object"),
     )
     .with("kind", json!(kind))
 }

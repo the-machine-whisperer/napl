@@ -785,7 +785,7 @@ fn a_freeze_a_removal_and_a_cut_in_the_middle_of_a_batch() {
             [true, kept, false, false, false],
             "{label}"
         );
-        assert_eq!(cut.ingress_rows(), 0, "{label}");
+        assert_eq!(cut.ingress_rows(), 1, "{label}");
         assert_eq!(busy(service, &admin(service)), 0, "{label}");
     }
 }

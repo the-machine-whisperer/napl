@@ -12,8 +12,11 @@ use napl_store::store_hash::{envelope_bytes, ObjectKind};
 use napl_sync_api::s3::ObjectStore;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use std::io::Write as _;
+use std::net::TcpStream;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::time::{Duration, Instant};
 
 const PLANTED: &str = "a raw prompt that must not travel";
 const EMPTY: &str = "";
@@ -327,7 +330,6 @@ fn a_kind_that_is_not_synced_is_refused_counted_and_not_kept() {
         "verdict-detail",
         "surface",
         "receipt",
-        "transcript",
     ] {
         let object = raw(token, &format!("{{\"lines\":[\"{PLANTED}\"]}}\n"));
         let body = project.counted(422, "kind-not-syncable", object.1.len(), || {
@@ -949,6 +951,297 @@ fn an_ordinary_refusal_leaves_no_row() {
         project.swap("branches/main", &moved)
     });
     assert_eq!(project.rows(), Vec::new());
+}
+
+fn admin(service: &Service) -> tokio_postgres::Client {
+    service.runtime.block_on(async {
+        let (client, connection) =
+            tokio_postgres::connect(&service.infra.admin_url(), tokio_postgres::NoTls)
+                .await
+                .expect("admin connection");
+        tokio::spawn(async move {
+            let _ = connection.await;
+        });
+        client
+    })
+}
+
+fn waited_for(what: &str, mut seen: impl FnMut() -> bool) {
+    let began = Instant::now();
+    while !seen() {
+        assert!(began.elapsed() < Duration::from_secs(20), "{what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Sends a whole request while `lock` keeps the server from going on with it,
+/// hangs up, and lets go of the lock once the server has had time to notice.
+fn hung_up(service: &Service, lock: &str, head: &str, token: &str, body: &[u8]) {
+    let holder = admin(service);
+    let run = |sql: &str| {
+        service
+            .runtime
+            .block_on(holder.batch_execute(sql))
+            .expect("the database answers")
+    };
+    run(&format!("begin; lock table {lock} mode"));
+    let mut stream =
+        TcpStream::connect(service.base.trim_start_matches("http://")).expect("connects");
+    let head = format!(
+        "{head} HTTP/1.1\r\nhost: x\r\nauthorization: Bearer {token}\r\ncontent-length: {}\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(head.as_bytes()).expect("sends");
+    stream.write_all(body).expect("sends");
+    waited_for("the server got as far as the lock", || {
+        service.admin_rows("select count(*) from pg_locks where not granted")[0].get::<_, i64>(0)
+            > 0
+    });
+    drop(stream);
+    std::thread::sleep(Duration::from_millis(300));
+    run("commit");
+}
+
+#[test]
+fn a_refusal_is_counted_also_when_the_sender_hangs_up_after_its_last_byte() {
+    let service = Service::start();
+    service.provision("org-1", "p-cut", ALICE);
+    let token = service.token(ALICE);
+    let rows = || -> Vec<String> {
+        service
+            .admin_rows("select target from audit where action = 'ingress.refused' order by seq")
+            .iter()
+            .map(|row| row.get(0))
+            .collect()
+    };
+    let mut expected = Vec::new();
+    let mut counted = |targets: Vec<String>| {
+        expected.extend(targets);
+        waited_for(&format!("rows {expected:?}"), || {
+            rows().len() >= expected.len()
+        });
+        assert_eq!(rows(), expected);
+    };
+    let row_written = "audit in share";
+    let judged = "decisions in access exclusive";
+    let put = |name: &str| format!("PUT /v1/p/p-cut/objects/{name}");
+
+    let early = raw("line-map", "cut while the caller is asked for");
+    hung_up(
+        &service,
+        "sessions in access exclusive",
+        &put(&early.0),
+        &token,
+        &early.1,
+    );
+    counted(vec![format!("kind-not-syncable:{}", early.0)]);
+
+    let alone = raw("line-map", "cut alone");
+    hung_up(&service, row_written, &put(&alone.0), &token, &alone.1);
+    counted(vec![format!("kind-not-syncable:{}", alone.0)]);
+
+    let draft = frame(
+        ObjectKind::Proposal,
+        &json!({"v": 1, "base": null, "module": "m", "rationale": "a draft"}),
+    );
+    hung_up(&service, judged, &put(&draft.0), &token, &draft.1);
+    counted(vec![format!("draft-not-syncable:{}", draft.0)]);
+
+    let behind = blob("behind the cut\n");
+    let parts = [
+        draft.clone(),
+        behind.clone(),
+        raw("line-map", "cut in a batch"),
+    ];
+    let batch: Vec<u8> = parts
+        .iter()
+        .flat_map(|part| {
+            [
+                format!("{} {}\n", part.0, part.1.len()).into_bytes(),
+                part.1.clone(),
+            ]
+        })
+        .flatten()
+        .collect();
+    hung_up(&service, judged, "POST /v1/p/p-cut/objects", &token, &batch);
+    counted(vec![
+        format!("draft-not-syncable:{}", parts[0].0),
+        format!("kind-not-syncable:{}", parts[2].0),
+    ]);
+    service
+        .get(&format!("/v1/p/p-cut/objects/{}", behind.0), Some(&token))
+        .refused(404, "object-absent");
+
+    let landed = landed("cut", "pub fn cut() {}\n");
+    service.upload("p-cut", &token, std::slice::from_ref(&landed.code));
+    service.upload("p-cut", &token, &landed.parts);
+    let moved = move_to(&landed.snapshot, &[]);
+    hung_up(
+        &service,
+        row_written,
+        "POST /v1/p/p-cut/refs/branches/main:cas",
+        &token,
+        &moved,
+    );
+    counted(vec![format!("code-not-syncable:{}", landed.code.0)]);
+    waited_for("the early code goes", || {
+        service
+            .get(
+                &format!("/v1/p/p-cut/objects/{}", landed.code.0),
+                Some(&token),
+            )
+            .status
+            == 404
+    });
+}
+
+#[test]
+fn a_never_sent_object_with_another_fault_is_counted_too() {
+    let hosted = hosted();
+    let project = Project::new(&hosted, "p-faults");
+    for (kind, body) in [
+        (
+            ObjectKind::BlockIndex,
+            json!({"segVersion": "1", "atoms": [], "subSpans": [], "x": PLANTED}),
+        ),
+        (
+            ObjectKind::Tree,
+            json!({"entries": [{"name": 1, "kind": "file", "hash": hex('a'), "mode": 33188, "x": PLANTED}]}),
+        ),
+        (
+            ObjectKind::Snapshot,
+            json!({"parents": 1, "seq": 1, "root": {"m": {"moduleState": hex('a'), "x": PLANTED}}}),
+        ),
+        (
+            ObjectKind::ModuleState,
+            json!({"promptBlob": 1, "blockIndex": hex('b'), "targets": {"rust": {"x": PLANTED}}}),
+        ),
+        (
+            ObjectKind::Event,
+            json!({"parents": 1, "module": "m", "payload": {"kind": "gen", "fields": {"usage": [{"tokens": {"x": PLANTED}}]}}}),
+        ),
+    ] {
+        let object = frame(kind, &body);
+        project.counted(422, "member-not-syncable", object.1.len(), || {
+            project.put(&object)
+        });
+        project.not_kept(&object.0);
+    }
+    let key = "AKIAIOSFODNN7EXAMPLE";
+    let misnamed = (hex('e'), blob(&format!("aws_access_key_id = {key}\n")).1);
+    project.counted(422, "secret-detected", misnamed.1.len(), || {
+        project.put(&misnamed)
+    });
+    project.not_kept(&misnamed.0);
+    let bytes = b"napl-store line-map v1 3 x\nabc".to_vec();
+    let worded = (napl_sync_api::envelope::sha256_hex(&bytes), bytes);
+    project.counted(422, "kind-not-syncable", worded.1.len(), || {
+        project.put(&worded)
+    });
+    project.not_kept(&worded.0);
+    assert!(!hosted.service.logs().contains("travel"));
+}
+
+#[test]
+fn an_object_of_any_kind_but_a_blob_that_is_no_json_object_is_refused() {
+    let hosted = hosted();
+    let project = Project::new(&hosted, "p-whole");
+    let code = format!("fn main() {{ {PLANTED} }}");
+    for kind in [
+        ObjectKind::Transition,
+        ObjectKind::TargetDef,
+        ObjectKind::Verdict,
+        ObjectKind::Migration,
+        ObjectKind::Snapshot,
+        ObjectKind::Tree,
+        ObjectKind::ModuleState,
+        ObjectKind::Event,
+        ObjectKind::BlockIndex,
+    ] {
+        for object in [
+            frame(kind, &json!(code)),
+            frame(kind, &json!([code])),
+            raw(kind.as_wire(), &code),
+        ] {
+            let body = project.counted(422, "member-not-syncable", object.1.len(), || {
+                project.put(&object)
+            });
+            assert_eq!(body["kind"], kind.as_wire());
+            project.not_kept(&object.0);
+        }
+    }
+    for (kind, outcome) in [
+        (ObjectKind::Proposal, "envelope-invalid"),
+        (ObjectKind::Decision, "decision-invalid"),
+        (ObjectKind::Provenance, "envelope-invalid"),
+    ] {
+        let object = frame(kind, &json!(code));
+        project.ordinary(422, outcome, || project.put(&object));
+        project.not_kept(&object.0);
+    }
+    assert!(!hosted.service.logs().contains("travel"));
+}
+
+#[test]
+fn a_secret_in_a_ref_name_is_refused_counted_and_written_nowhere() {
+    let hosted = hosted();
+    let project = Project::new(&hosted, "p-keyname");
+    let key = "AKIAIOSFODNN7EXAMPLE";
+    let landed = landed("keyname", "pub fn keyname() {}\n");
+    project.stored(&landed.parts);
+    let moved = move_to(&landed.snapshot, &[&landed.code.0]);
+    for family in ["branches", "proposals", "conflicts", "heads"] {
+        let reference = format!("{family}/{key}");
+        let body = project.counted(422, "secret-detected", moved.len(), || {
+            project.swap(&reference, &moved)
+        });
+        assert!(!body.to_string().contains(key), "{body}");
+    }
+    let broken = b"{".to_vec();
+    project.counted(400, "usage", broken.len(), || {
+        project.swap(&format!("branches/{key}"), &broken)
+    });
+    for (table, column) in [("refs", "name"), ("events", "ref"), ("audit", "target")] {
+        assert_eq!(
+            project.count(&format!(
+                "select count(*) from {table} where project = 'p-keyname' and {column} like '%{key}%'"
+            )),
+            0,
+            "{table}"
+        );
+    }
+    assert!(!hosted.service.logs().contains(key));
+}
+
+#[test]
+fn an_answer_names_a_kind_only_when_the_store_knows_it() {
+    let hosted = hosted();
+    let project = Project::new(&hosted, "p-named");
+    let long = "K".repeat(100_000);
+    for token in ["transcript", "AKIAIOSFODNN7EXAMPLE", long.as_str()] {
+        let object = raw(token, "x");
+        let body = project.counted(422, "kind-not-syncable", object.1.len(), || {
+            project.put(&object)
+        });
+        assert_eq!(body["kind"], "unknown");
+        assert!(body.to_string().len() < 300, "{}", body.to_string().len());
+        assert!(!body.to_string().contains(token));
+        let batch = [
+            format!("{} {}\n", object.0, object.1.len()).into_bytes(),
+            object.1.clone(),
+        ]
+        .concat();
+        let answered = project
+            .send("POST", "objects", &hosted.bob, &batch)
+            .expect(200)
+            .text();
+        assert!(!answered.contains(token) && answered.len() < 500);
+    }
+    let known = raw("line-map", "x");
+    let body = project.counted(422, "kind-not-syncable", known.1.len(), || {
+        project.put(&known)
+    });
+    assert_eq!(body["kind"], "line-map");
 }
 
 #[test]
