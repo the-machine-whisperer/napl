@@ -90,6 +90,7 @@ pub struct State {
     pub suspended: bool,
     pub over_quota: bool,
     pub faults: Vec<Fault>,
+    pub claims_missing: Vec<String>,
     pub answer_headers: Vec<String>,
     pub invited: VecDeque<(&'static str, Vec<&'static str>)>,
     pub chains: Vec<Chain>,
@@ -383,6 +384,14 @@ fn error(status: u16, outcome: &str) -> (u16, Vec<u8>) {
     )
 }
 
+fn closure_missing(missing: &[String]) -> (u16, Vec<u8>) {
+    let body = json!({
+        "v": 1, "contractVersion": CONTRACT, "status": 422, "outcome": "closure-missing",
+        "detail": "objects of the closure are not stored", "missing": missing,
+    });
+    (422, body.to_string().into_bytes())
+}
+
 fn ok(body: Value) -> (u16, Vec<u8>) {
     (200, body.to_string().into_bytes())
 }
@@ -522,14 +531,19 @@ fn cas(state: &mut State, reference: &str, body: &[u8]) -> (u16, Vec<u8>) {
     wanted.extend(hashes(&request["decisions"]));
     wanted.extend(next.clone());
     let mut seen = BTreeSet::new();
+    let mut missing = state.claims_missing.clone();
     while let Some(name) = wanted.pop_front() {
         if !seen.insert(name.clone()) {
             continue;
         }
         if !state.objects.contains_key(&name) {
-            return error(422, "closure-missing");
+            missing.push(name);
+            continue;
         }
         wanted.extend(required(state, &name));
+    }
+    if !missing.is_empty() {
+        return closure_missing(&missing);
     }
     for promised in hashes(&request["promised"]) {
         if state.objects.contains_key(&promised) {
@@ -544,12 +558,15 @@ fn cas(state: &mut State, reference: &str, body: &[u8]) -> (u16, Vec<u8>) {
         return conflict(state, reference, "stale-expected");
     }
     if let Some(listed) = request.get("records") {
-        for names in listed.as_object().expect("records").values() {
-            for name in hashes(names) {
-                if !state.objects.contains_key(&name) {
-                    return error(422, "closure-missing");
-                }
-            }
+        let missing: Vec<String> = listed
+            .as_object()
+            .expect("records")
+            .values()
+            .flat_map(hashes)
+            .filter(|name| !state.objects.contains_key(name))
+            .collect();
+        if !missing.is_empty() {
+            return closure_missing(&missing);
         }
         state.records.insert(reference.to_string(), listed.clone());
         if current == next {

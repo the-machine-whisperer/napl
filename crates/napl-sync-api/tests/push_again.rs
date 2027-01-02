@@ -5,6 +5,7 @@ mod common;
 use common::machine::Machine;
 use common::service::*;
 use napl::store_view::ObjectSource;
+use napl_store::store_hash::ObjectKind;
 use napl_sync::app::{run, Env};
 use napl_sync::auth::login;
 use napl_sync::closure::{local_loader, walk, Gaps};
@@ -308,5 +309,78 @@ fn a_client_whose_object_the_server_removed_pushes_again_and_goes_through() {
         assert!(!project.held(name));
     }
     assert_eq!(alice.sync(&["push"], 0)["outcome"], "pushed");
+    project.arrived(&project.workspace);
+}
+
+fn name_of(workspace: &Path, kind: ObjectKind) -> String {
+    let store = workspace.join(".napl/store");
+    let head = head_of(workspace);
+    let closure = walk(&[head], &mut local_loader(&store), Gaps::Fail).expect("closure");
+    let found = closure.objects.iter().find(|object| object.kind == kind);
+    found.expect("an object of the kind").name.clone()
+}
+
+impl Project {
+    fn lose(&self, name: &str, complete_marks: bool) {
+        self.service.admin_rows(&format!(
+            "delete from objects where project='p-a' and hash='{name}' returning hash"
+        ));
+        if complete_marks {
+            self.service
+                .admin_rows("delete from closed where project='p-a' returning hash");
+        }
+        assert!(!self.held(name));
+    }
+
+    fn empty_checkout(&self, label: &str) -> Machine {
+        let root = self.scratch.0.join(label);
+        std::fs::create_dir_all(root.join(".napl")).expect("a checkout");
+        Machine::new(&self.service, &self.scratch, &root, ALICE)
+    }
+}
+
+#[test]
+fn a_push_repairs_a_server_that_lost_an_object() {
+    let project = Project::new("lost");
+    let alice = Machine::new(
+        &project.service,
+        &project.scratch,
+        &project.workspace,
+        ALICE,
+    );
+    alice.sync(&["push"], 0);
+    let state = name_of(&project.workspace, ObjectKind::ModuleState);
+
+    project.lose(&state, false);
+    assert_eq!(alice.sync(&["push"], 0)["outcome"], "up-to-date");
+    assert!(!project.held(&state));
+    let pulled = project.empty_checkout("before").sync(&["pull"], 25);
+    let detail = pulled["detail"].as_str().expect("a detail");
+    assert!(detail.contains(&state), "{pulled}");
+    assert!(detail.contains("napl-sync push --recheck"), "{pulled}");
+    assert_eq!(alice.sync(&["push", "--recheck"], 0)["outcome"], "pushed");
+    assert!(project.held(&state));
+    project.empty_checkout("after").sync(&["pull"], 0);
+
+    project.lose(&state, true);
+    project.amend(&project.workspace, "Say hello. Bow.");
+    assert_eq!(alice.sync(&["push"], 0)["outcome"], "pushed");
+    assert!(project.held(&state));
+    project.arrived(&project.workspace);
+
+    let land = |id: &str, text: &str| {
+        let (_, decision) = approve(&project.workspace, id, text, "principal:alice");
+        alice.decided_here(&decision);
+        project.amend(&project.workspace, text);
+        alice.sync(&["push"], 0);
+    };
+    land("p-1", "Say hello. Bow. Smile.");
+    let rows = project
+        .service
+        .admin_rows("select hash from objects where project='p-a' and kind='provenance'");
+    let record: String = rows.first().expect("a landing record").get(0);
+    project.lose(&record, false);
+    land("p-2", "Say hello. Bow. Smile. Wave.");
+    assert!(project.held(&record));
     project.arrived(&project.workspace);
 }
