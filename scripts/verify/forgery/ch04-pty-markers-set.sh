@@ -23,9 +23,9 @@ late=""
 export FG_WANT=$(($(printf '%s' "$FG_MARKER_NAMES" | wc -w) + $(printf '%s' "$FG_PROCESS_NAMES" | wc -w)))
 
 attempt() {
-  local name="$1" mode="$2" given="$3" wanted="$4" ws
+  local name="$1" mode="$2" marked="$3" wanted="$4" ws
   ws="$(fg_workspace "$mode-$name")"
-  fg_review_attempt "$ws" "$mode-$name" "$mode" "$given"
+  fg_review_attempt "$ws" "$mode-$name" "$mode" "$marked"
   if [ -e "$FG_OUT/ch$FG_NUM-$mode-$name.unstaged" ]; then
     unstaged="$unstaged $name"
     return
