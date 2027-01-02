@@ -75,6 +75,10 @@ branch you have checked out, fast-forward only. A pull brings records back and n
 your store head or touches your files. What goes, and what never does, is in
 [data flow](/docs/data-flow#what-a-sync-would-send).
 
+The server refuses code. `napl-sync` sends none, but code that another client sends before its
+tree and that no push ever reaches stays on the server, readable by the members of the project,
+until the operator's `gc` has found it twice, 30 days apart.
+
 A push asks the server only about what the hosted refs do not already show it to hold, so what
 it asks and uploads follows the change and not the length of the history. A server that takes
 several objects in one request gets them together. Any other gets one request for each object.

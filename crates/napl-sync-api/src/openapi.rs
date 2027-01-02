@@ -139,7 +139,7 @@ fn object_paths() -> Value {
                         ], &["400", "401", "403", "404", "408", "413", "422", "503"])),
                         "requestBody", json!({"required": true, "content": bytes()}),
                     ),
-                    "description", json!("What may never be sent is refused with 422, not stored and counted in one `ingress.refused` audit row whose `after` is the length of the body: `kind-not-syncable`, `member-not-syncable` (a member the kind does not name), `code-not-syncable` (a tree names the blob as code and nothing else names it), `draft-not-syncable` and `secret-detected`."),
+                    "description", json!("What may never be sent is refused with 422, not stored and counted in one `ingress.refused` audit row whose `after` is the length of the body: `kind-not-syncable`, `member-not-syncable` (a member the kind does not name, or no JSON object where the kind holds no free text), `code-not-syncable` (a tree names the blob as code and nothing else names it), `draft-not-syncable` and `secret-detected`. The `kind` of the answer is `unknown` for a kind the store does not know."),
                 ),
                 "parameters", json!([{
                     "name": "relayed",
@@ -171,7 +171,7 @@ fn ref_paths() -> Value {
                     operation("refCas", answers(&[("200", "moved", Some(json_body("CasResponse")))], &["400", "401", "403", "404", "408", "409", "413", "422", "503"])),
                     "requestBody", request("CasRequest"),
                 ),
-                "description", json!("A refused move of a never-sent class leaves one `ingress.refused` audit row: an unknown field, a ref name outside the allowed ones, a secret in the reason or a record path, a draft proposal, a promised object that is stored, and `code-not-syncable`, a stored blob the closure reaches as code only. That blob is removed, and `after` is its stored size; for the others it is the length of the body."),
+                "description", json!("A refused move of a never-sent class leaves one `ingress.refused` audit row: an unknown field, a ref name outside the allowed ones, a secret in the ref name, the reason or a record path, a draft proposal, a promised object that is stored, and `code-not-syncable`, a stored blob the closure reaches as code only. That blob is removed, and `after` is its stored size; for the others it is the length of the body."),
             ),
         },
         "/v1/p/{project}/events": {

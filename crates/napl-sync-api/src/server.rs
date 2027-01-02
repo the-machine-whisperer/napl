@@ -28,13 +28,15 @@ use axum::extract::{ConnectInfo, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, Response, StatusCode, Uri};
 use axum::Router;
 use serde_json::{json, Map, Value};
+use std::future::Future;
 use std::io::Write as _;
 use std::net::IpAddr;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::Semaphore;
+use tokio::task::{JoinError, JoinHandle};
 
 const JSON_BODY_LIMIT: usize = 4 * 1024 * 1024;
 /// A body that is read before the caller is known, or that holds a few fields.
@@ -54,6 +56,9 @@ const QUERY_SLOTS: usize = 4;
 /// once. Each of thousands otherwise has one under way, and everybody else's
 /// request waits behind all of them at every step.
 const CROWDING_AT_ONCE: usize = 64;
+/// How many uploads go on at once whose client has hung up, which bounds what a
+/// crowd that does so leaves at work.
+const OUTLIVING: usize = 64;
 const HEALTH_PROJECT: &str = "_health";
 
 pub struct Settings {
@@ -70,6 +75,7 @@ pub struct App {
     pub merges: MergeQueue,
     pub query_slots: Semaphore,
     crowding: Semaphore,
+    outliving: Arc<Semaphore>,
     pub(crate) endings: Endings,
     /// The object bytes a project may hold when the operator set none for it.
     pub project_quota_bytes: i64,
@@ -88,6 +94,7 @@ impl App {
             merges,
             query_slots: Semaphore::new(QUERY_SLOTS),
             crowding: Semaphore::new(CROWDING_AT_ONCE),
+            outliving: Arc::new(Semaphore::new(OUTLIVING)),
             endings,
             project_quota_bytes: DEFAULT_QUOTA_BYTES,
             open_projects: OpenProjects::default(),
@@ -513,7 +520,8 @@ async fn objects_missing(
 
 /// Writes the one row of a refused request of a never-sent class, with the size
 /// of what was refused. A code blob that is stored goes in the same step, and its
-/// bytes right after it.
+/// bytes right after it. It runs on a task of its own, which holds no body, so a
+/// client that hangs up stops none of it.
 async fn record_ingress(
     app: &App,
     who: &Caller,
@@ -523,41 +531,49 @@ async fn record_ingress(
     sent: usize,
     request_id: &str,
 ) -> Result<(), SyncError> {
-    let mut conn = app.db.conn().await?;
-    let tx = scoped(&mut conn, &who.org).await?;
-    still(&tx, who, project, |_| true).await?;
-    let gone = if refused.outcome == "code-not-syncable" {
-        remove_code(&tx, project, names).await?
-    } else {
-        Vec::new()
-    };
-    let target = format!(
-        "{}:{}",
-        refused.outcome,
-        names.first().map(String::as_str).unwrap_or("")
-    );
-    let size = refused
-        .refused_size
-        .unwrap_or_else(|| u64::try_from(sent).unwrap_or(u64::MAX))
-        .to_string();
-    tx.execute(
-        "insert into audit (org, project, actor, action, target, after, request_id) \
-         values ($1, $2, 'server', 'ingress.refused', $3, $4, $5)",
-        &[&who.org, &project, &target, &size, &request_id],
-    )
-    .await
-    .map_err(db_err)?;
-    tx.commit().await.map_err(db_err)?;
-    for name in gone {
+    let (db, store, who) = (app.db.clone(), app.store.clone(), who.clone());
+    let (project, refused, names) = (project.to_string(), refused.clone(), names.to_vec());
+    let request_id = request_id.to_string();
+    let written = tokio::spawn(async move {
+        let mut conn = db.conn().await?;
         let tx = scoped(&mut conn, &who.org).await?;
-        if let Err(left) = remove_unindexed(tx, &app.store, &who.org, project, &name).await {
-            eprintln!(
-                "bytes without a row stay in the bucket until gc: {}",
-                left.outcome
-            );
+        still(&tx, &who, &project, |_| true).await?;
+        let gone = if refused.outcome == "code-not-syncable" {
+            remove_code(&tx, &project, &names).await?
+        } else {
+            Vec::new()
+        };
+        let target = format!(
+            "{}:{}",
+            refused.outcome,
+            names.first().map(String::as_str).unwrap_or("")
+        );
+        let size = refused
+            .refused_size
+            .unwrap_or_else(|| u64::try_from(sent).unwrap_or(u64::MAX))
+            .to_string();
+        tx.execute(
+            "insert into audit (org, project, actor, action, target, after, request_id) \
+             values ($1, $2, 'server', 'ingress.refused', $3, $4, $5)",
+            &[&who.org, &project, &target, &size, &request_id],
+        )
+        .await
+        .map_err(db_err)?;
+        tx.commit().await.map_err(db_err)?;
+        for name in gone {
+            let tx = scoped(&mut conn, &who.org).await?;
+            if let Err(left) = remove_unindexed(tx, &store, &who.org, &project, &name).await {
+                eprintln!(
+                    "bytes without a row stay in the bucket until gc: {}",
+                    left.outcome
+                );
+            }
         }
-    }
-    Ok(())
+        Ok(())
+    });
+    written
+        .await
+        .map_err(|error| unavailable(format!("the counting task failed: {error}")))?
 }
 
 struct Upload {
@@ -966,7 +982,15 @@ async fn store_object(
         request_id,
         ..
     } = *request;
-    let inspected = inspect(name, &bytes)?;
+    let inspected = match inspect(name, &bytes) {
+        Ok(inspected) => inspected,
+        Err(refused) => {
+            if !NEVER_SENT.contains(&refused.outcome) {
+                refuse_secrets(name, bytes).await?;
+            }
+            return Err(refused);
+        }
+    };
     let kind = inspected.kind.as_wire();
     if who.role == Role::Reviewer && kind != "decision" {
         return Err(forbidden("a reviewer uploads decisions only"));
@@ -991,6 +1015,11 @@ async fn store_object(
         return Err(draft_not_syncable(&[name.to_string()]));
     }
     held.room_for(upload.size, app.project_quota_bytes)?;
+    if left(request.parts) {
+        return Err(unavailable(
+            "the client has gone, so nothing new is stored for it",
+        ));
+    }
     let sink = Sink {
         db: app.db.clone(),
         store: app.store.clone(),
@@ -1117,21 +1146,24 @@ async fn move_ref(
     request_id: &str,
 ) -> Result<(u16, Value), SyncError> {
     let request = parse_cas(sent)?;
-    let kind = parse_ref(name).ok_or_else(|| ref_name_invalid(name))?;
-    if kind == RefKind::Conflict {
-        return Err(ref_server_owned(name));
-    }
-    if request.reset && kind != RefKind::Branch {
-        return Err(reset_not_allowed());
-    }
-    let mut written = request.reason.clone().unwrap_or_default();
+    let mut written = format!("{name}\n{}", request.reason.as_deref().unwrap_or_default());
     for path in request.records.iter().flat_map(|records| records.keys()) {
         written.push('\n');
         written.push_str(path);
     }
     let rules = scanned(written.into_bytes()).await?;
     if !rules.is_empty() {
-        return Err(secret_detected("the reason or a record path", &rules));
+        return Err(secret_detected(
+            "the ref name, the reason or a record path",
+            &rules,
+        ));
+    }
+    let kind = parse_ref(name).ok_or_else(|| ref_name_invalid(name))?;
+    if kind == RefKind::Conflict {
+        return Err(ref_server_owned(name));
+    }
+    if request.reset && kind != RefKind::Branch {
+        return Err(reset_not_allowed());
     }
     let ctx = CasContext {
         project: project.to_string(),
@@ -1206,15 +1238,14 @@ async fn never_sent(said: &Said<'_>, refused: &SyncError) -> bool {
         _ if !matches!(refused.status, 400 | 422) => return false,
         _ => {}
     }
-    let (body, allowed) = match said {
-        Said::Swap(name, body) => (body, parse_ref(name).is_some() && swap_members_known(body)),
-        Said::Policy(body) => (body, policy_members_known(body)),
+    let (said, allowed) = match said {
+        Said::Swap(name, body) => (
+            [name.as_bytes(), b"\n", body].concat(),
+            parse_ref(name).is_some() && swap_members_known(body),
+        ),
+        Said::Policy(body) => (body.to_vec(), policy_members_known(body)),
     };
-    !allowed
-        || (refused.status == 400
-            && scanned(body.to_vec())
-                .await
-                .is_ok_and(|rules| !rules.is_empty()))
+    !allowed || (refused.status == 400 && scanned(said).await.is_ok_and(|rules| !rules.is_empty()))
 }
 
 /// Writes the row of a refused swap or policy of a never-sent class. A row that
@@ -1754,6 +1785,96 @@ async fn answer(
     Ok(reply)
 }
 
+/// Set once the client of an upload has gone. What is left of the upload is
+/// still judged and counted, and nothing new of it is stored.
+#[derive(Clone, Default)]
+struct Gone(Arc<AtomicBool>);
+
+fn left(parts: &axum::http::request::Parts) -> bool {
+    parts
+        .extensions
+        .get::<Gone>()
+        .is_some_and(|gone| gone.0.load(Ordering::SeqCst))
+}
+
+/// A task that a client may leave. Dropped before it is done, it goes on while
+/// there is a turn for it, and is ended where it stands when there is none.
+struct Outliving<T: Send + 'static> {
+    task: Option<JoinHandle<T>>,
+    turns: Arc<Semaphore>,
+    gone: Gone,
+}
+
+impl<T: Send + 'static> Drop for Outliving<T> {
+    fn drop(&mut self) {
+        let Some(task) = self.task.take().filter(|task| !task.is_finished()) else {
+            return;
+        };
+        self.gone.0.store(true, Ordering::SeqCst);
+        match self.turns.clone().try_acquire_owned() {
+            Ok(turn) => {
+                tokio::spawn(async move {
+                    let _ = task.await;
+                    drop(turn);
+                });
+            }
+            Err(_) => task.abort(),
+        }
+    }
+}
+
+async fn outliving<T: Send + 'static>(
+    turns: &Arc<Semaphore>,
+    gone: Gone,
+    work: impl Future<Output = T> + Send + 'static,
+) -> Result<T, JoinError> {
+    let mut held = Outliving {
+        task: Some(tokio::spawn(work)),
+        turns: turns.clone(),
+        gone,
+    };
+    held.task
+        .as_mut()
+        .expect("the task is taken only by the drop")
+        .await
+}
+
+fn is_upload(parts: &axum::http::request::Parts) -> bool {
+    split_path(parts.uri.path())
+        .and_then(|(_, rest)| matched(&parts.method, rest))
+        .map(|(route, name)| (route.build)(name))
+        .is_some_and(|route| matches!(route, Route::ObjectPut(_) | Route::ObjectBatch))
+}
+
+/// Answers an upload on a task of its own, from before the caller is asked for:
+/// the server may hold the whole body by then, and a client that hangs up after
+/// its last byte stops neither the judging nor the row of a refusal.
+async fn answer_upload(
+    app: &Arc<App>,
+    parts: &axum::http::request::Parts,
+    body: Body,
+    request_id: &str,
+    trace: &mut Trace,
+) -> Result<Reply, SyncError> {
+    let turns = app.outliving.clone();
+    let (app, mut parts, request_id) = (app.clone(), parts.clone(), request_id.to_string());
+    let gone = Gone::default();
+    parts.extensions.insert(gone.clone());
+    let answered = outliving(&turns, gone, async move {
+        let mut seen = Trace {
+            route: "unmatched",
+            project: None,
+        };
+        let outcome = answer(&app, &parts, body, &request_id, &mut seen).await;
+        (outcome, seen)
+    });
+    let (outcome, seen) = answered
+        .await
+        .map_err(|error| unavailable(format!("the upload task failed: {error}")))?;
+    *trace = seen;
+    outcome
+}
+
 /// The caller, if there is one now and the project is not held. A request that
 /// waited asks again before it answers: the sign-in may have ended meanwhile.
 async fn admitted(
@@ -1840,7 +1961,11 @@ async fn handle(State(app): State<Arc<App>>, request: Request) -> Response<Body>
         }
         None => None,
     };
-    let outcome = answer(&app, &parts, body, &request_id, &mut trace).await;
+    let outcome = if is_upload(&parts) {
+        answer_upload(&app, &parts, body, &request_id, &mut trace).await
+    } else {
+        answer(&app, &parts, body, &request_id, &mut trace).await
+    };
     let (mut response, label) = match outcome {
         Ok(Reply::Json(status, value)) => (json_response(status, &value, &request_id), "ok"),
         Ok(Reply::Bytes(content, bytes)) => (bytes_response(content, bytes, &request_id), "ok"),
@@ -2140,6 +2265,36 @@ mod tests {
     #[tokio::test]
     async fn offline_app_starts_its_merge_worker() {
         offline_app().merges.enqueue("open", "p");
+    }
+
+    /// More callers than there are turns, all of which hang up: as many tasks as
+    /// there are turns go on, and the others end.
+    #[tokio::test]
+    async fn work_that_outlives_its_request_is_bounded() {
+        let turns = Arc::new(Semaphore::new(OUTLIVING));
+        let alive = Arc::new(());
+        let callers: Vec<_> = (0..OUTLIVING + 8)
+            .map(|_| {
+                let (turns, alive) = (turns.clone(), alive.clone());
+                tokio::spawn(async move {
+                    outliving(&turns, Gone::default(), async move {
+                        let _alive = alive;
+                        std::future::pending::<()>().await
+                    })
+                    .await
+                })
+            })
+            .collect();
+        for _ in 0..1000 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(Arc::strong_count(&alive), 1 + OUTLIVING + 8);
+        callers.iter().for_each(|caller| caller.abort());
+        for _ in 0..1000 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(Arc::strong_count(&alive), 1 + OUTLIVING);
+        assert_eq!(turns.available_permits(), 0);
     }
 
     #[test]

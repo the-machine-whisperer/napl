@@ -1,20 +1,24 @@
 use crate::wire::{
-    decision_invalid, envelope_invalid, is_hash, kind_not_syncable, member_not_syncable,
-    resource_limit, too_many_edges, SyncError, CAS_MEMBERS, MAX_EDGES, MAX_OBJECT_BYTES,
+    body_not_syncable, decision_invalid, envelope_invalid, is_hash, kind_not_syncable,
+    member_not_syncable, resource_limit, too_many_edges, SyncError, CAS_MEMBERS, MAX_EDGES,
+    MAX_OBJECT_BYTES,
 };
 use napl::objects::{
     event_json, module_state_json, snapshot_json, transition_json, AttributionState, Footprint,
     Lineage, ModuleState as CompiledState, Transition,
 };
 use napl::target::{builtin_target, target_def_json};
-use napl_store::store_blocks::BlockIndex;
+use napl_store::store_blocks::{AtomRecord, BlockIndex, SubSpanRecord};
 use napl_store::store_hash::{canonical_json, verify_object, ObjectKind};
 use napl_store::store_kinds::validate_payload;
 use napl_store::store_objects::{
-    validate_event, validate_module_state, EventPayload, ModuleState, Snapshot, StateRef,
-    StoreObjectError,
+    validate_event, validate_module_state, AttemptUsage, AuditFields, DerivationFields, Event,
+    EventPayload, GenFields, LegacyFields, ModuleState, MoveFields, Provenance, ReconcileFields,
+    RevertFields, RewordFields, RootEntry, Snapshot, StateRef, StoreObjectError, TargetArtifacts,
+    TokenUsage,
 };
-use napl_store::store_tree::{validate_tree, EntryKind, StoreTreeError};
+use napl_store::store_tree::{validate_tree, EntryKind, StoreTreeError, Tree, TreeEntry};
+use serde::de::{DeserializeOwned, IgnoredAny};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -48,6 +52,7 @@ const SYNCABLE_TOKENS: [&str; 13] = [
     "verdict",
     "migration",
 ];
+const FREE_TEXT_KINDS: [&str; 3] = ["proposal", "decision", "provenance"];
 const DECISION_SUBJECTS: [&str; 5] = ["proposal", "verdict", "conflict", "question", "policy"];
 const DECISION_OUTCOMES: [&str; 8] = [
     "approved",
@@ -109,11 +114,10 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
-pub fn kind_token(bytes: &[u8]) -> Option<&str> {
+fn header_kind(bytes: &[u8]) -> Option<&str> {
     let newline = bytes.iter().position(|byte| *byte == b'\n')?;
-    let header = std::str::from_utf8(&bytes[..newline]).ok()?;
-    let fields: Vec<&str> = header.split(' ').collect();
-    (fields.len() == 4).then(|| fields[1])
+    let words = bytes[..newline].strip_prefix(b"napl-store ")?;
+    std::str::from_utf8(words.split(|byte| *byte == b' ').next()?).ok()
 }
 
 pub fn payload_of(bytes: &[u8]) -> &[u8] {
@@ -125,8 +129,20 @@ pub fn payload_of(bytes: &[u8]) -> &[u8] {
 }
 
 fn unsyncable_token(bytes: &[u8]) -> Option<&str> {
-    let token = kind_token(bytes)?;
-    (bytes.starts_with(b"napl-store ") && !SYNCABLE_TOKENS.contains(&token)).then_some(token)
+    header_kind(bytes).filter(|token| !SYNCABLE_TOKENS.contains(token))
+}
+
+fn is_json_object(payload: &[u8]) -> bool {
+    payload.trim_ascii_start().starts_with(b"{")
+        && serde_json::from_slice::<IgnoredAny>(payload).is_ok()
+}
+
+/// The kind of an envelope that has to hold a JSON object with no free text in
+/// it and holds something else.
+fn bodiless_token(bytes: &[u8]) -> Option<&str> {
+    header_kind(bytes).filter(|token| {
+        *token != "blob" && !FREE_TEXT_KINDS.contains(token) && !is_json_object(payload_of(bytes))
+    })
 }
 
 pub fn reads_as_prompt(envelope: &[u8]) -> bool {
@@ -442,12 +458,100 @@ static RECORDS: LazyLock<Records> = LazyLock::new(|| {
     }
 });
 
+/// Whether the type has a member of every name held, asked one name at a time so
+/// that a wrong value of one does not hide another.
+fn typed<T: DeserializeOwned>(held: Map<String, Value>) -> bool {
+    held.into_iter().all(|(name, _)| {
+        let one = Value::Object(Map::from_iter([(name, Value::Null)]));
+        !matches!(
+            serde_json::from_value::<T>(one),
+            Err(why) if why.to_string().starts_with("unknown field ")
+        )
+    })
+}
+
+fn listed<const N: usize>(asked: Asked, nested: [(&'static str, Shape); N]) -> Shape {
+    Shape::Asked(asked, BTreeMap::from(nested))
+}
+
+fn provenance_shape() -> Shape {
+    listed(
+        typed::<Provenance>,
+        [("tokens", listed(typed::<TokenUsage>, []))],
+    )
+}
+
+fn payload_shape() -> Shape {
+    let usage = listed(
+        typed::<AttemptUsage>,
+        [("tokens", listed(typed::<TokenUsage>, []))],
+    );
+    let of = |fields: Shape| members([("kind", Shape::Leaf), ("fields", fields)]);
+    Shape::Tagged(
+        "kind",
+        BTreeMap::from([
+            (
+                "gen",
+                of(listed(
+                    typed::<GenFields>,
+                    [("provenance", provenance_shape()), ("usage", usage)],
+                )),
+            ),
+            ("reword", of(listed(typed::<RewordFields>, []))),
+            ("reconcile", of(listed(typed::<ReconcileFields>, []))),
+            ("move", of(listed(typed::<MoveFields>, []))),
+            (
+                "derivation",
+                of(listed(
+                    typed::<DerivationFields>,
+                    [("provenance", provenance_shape())],
+                )),
+            ),
+            ("audit", of(listed(typed::<AuditFields>, []))),
+            ("revert", of(listed(typed::<RevertFields>, []))),
+            ("legacy", of(listed(typed::<LegacyFields>, []))),
+        ]),
+    )
+}
+
+struct Strict {
+    snapshot: Shape,
+    state: Shape,
+    event: Shape,
+    tree: Shape,
+    blocks: Shape,
+}
+
+static STRICT: LazyLock<Strict> = LazyLock::new(|| {
+    let named = |asked: Asked| Shape::Named(Box::new(listed(asked, [])));
+    Strict {
+        snapshot: listed(typed::<Snapshot>, [("root", named(typed::<RootEntry>))]),
+        state: listed(
+            typed::<ModuleState>,
+            [("targets", named(typed::<TargetArtifacts>))],
+        ),
+        event: listed(typed::<Event>, [("payload", payload_shape())]),
+        tree: listed(typed::<Tree>, [("entries", listed(typed::<TreeEntry>, []))]),
+        blocks: listed(
+            typed::<BlockIndex>,
+            [
+                ("atoms", listed(typed::<AtomRecord>, [])),
+                ("subSpans", listed(typed::<SubSpanRecord>, [])),
+            ],
+        ),
+    }
+});
+
 fn shape_for(kind: ObjectKind, value: &Value) -> Option<&'static Shape> {
-    let written = |held: &str, shape: &'static Shape| value.get(held).map(|_| shape);
+    let written = |held: &str, shape: &'static Shape, strict: &'static Shape| {
+        Some(value.get(held).map_or(strict, |_| shape))
+    };
     match kind {
-        ObjectKind::Snapshot => written("states", &WRITTEN.snapshot),
-        ObjectKind::ModuleState => written("outputTree", &WRITTEN.state),
-        ObjectKind::Event => written("content", &WRITTEN.event),
+        ObjectKind::Snapshot => written("states", &WRITTEN.snapshot, &STRICT.snapshot),
+        ObjectKind::ModuleState => written("outputTree", &WRITTEN.state, &STRICT.state),
+        ObjectKind::Event => written("content", &WRITTEN.event, &STRICT.event),
+        ObjectKind::Tree => Some(&STRICT.tree),
+        ObjectKind::BlockIndex => Some(&STRICT.blocks),
         ObjectKind::Transition => Some(&WRITTEN.transition),
         ObjectKind::TargetDef => Some(&WRITTEN.target),
         ObjectKind::Proposal => Some(&RECORDS.proposal),
@@ -931,6 +1035,9 @@ pub fn inspect(name: &str, bytes: &[u8]) -> Result<Inspected, SyncError> {
     if sha256_hex(bytes) != name {
         return Err(envelope_invalid("the bytes do not hash to the name"));
     }
+    if let Some(token) = bodiless_token(bytes) {
+        return Err(body_not_syncable(token));
+    }
     let verified =
         verify_object(name, bytes).map_err(|error| envelope_invalid(error.to_string()))?;
     let token = verified.kind.as_wire();
@@ -1072,7 +1179,12 @@ mod tests {
                 (refused.status, refused.outcome),
                 (422, "kind-not-syncable")
             );
-            assert_eq!(refused.extra["kind"], token);
+            let named = if token == "transcript" {
+                "unknown"
+            } else {
+                token
+            };
+            assert_eq!(refused.extra["kind"], named);
         }
     }
 
