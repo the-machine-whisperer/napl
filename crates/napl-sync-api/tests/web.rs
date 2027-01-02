@@ -510,6 +510,46 @@ fn the_pages_show_the_project_escaped_and_without_a_draft() {
     }
 }
 
+/// M18. A prompt that no size limit refuses cannot end the server by its spec
+/// page, and sections of one name still get ids of their own.
+#[test]
+fn a_spec_page_of_docs_openers_inside_docs_leaves_the_server_up() {
+    let service = Service::start();
+    service.provision("org-1", "p-a", ALICE);
+    let alice = service.token(ALICE);
+    private_data();
+    let scratch = Scratch::new("nested");
+    let workspace = scratch.0.join("ws");
+    std::fs::create_dir_all(workspace.join(".napl")).expect("a workspace");
+    let body = format!(
+        "## Notes\nOne.\n\n## Notes\nTwo.\n\n## Notes\nThree.\n\n:::docs\n{}:::",
+        ":::docs x\n".repeat(4000)
+    );
+    write_prompt(&workspace, "base", &[], &body);
+    land(
+        &workspace,
+        &scratch.0,
+        "base",
+        "pub fn greet() -> u8 { 1 }\n",
+    );
+    advance(&service, "p-a", &alice, "branches/main", &workspace, None).expect(200);
+    let made = link(&service, Some(&alice), json!({})).expect(200).json();
+    let mut browser = Browser::new(&service);
+    browser
+        .sign_in(made["url"].as_str().expect("url"))
+        .expect(303);
+
+    let spec = browser.get("/app/p/p-a/spec").expect(200);
+    for id in ["m-base--notes", "m-base--notes-2", "m-base--notes-3"] {
+        assert_eq!(
+            spec.text.matches(&format!("id=\"{id}\"")).count(),
+            1,
+            "{id}"
+        );
+    }
+    service.get("/healthz", None).expect(200);
+}
+
 /// A client that publishes a proposal the project's own policy does not yet
 /// call approved: one of two approvals, listed beside a policy asking for two.
 fn under_approved(service: &Service, token: &str, workspace: &std::path::Path) {

@@ -225,7 +225,9 @@ Each request writes one JSON line to standard output with the time, request id, 
 
 ## web
 
-The web read surface (C-22) is in `src/web/`: server-rendered HTML under `/app` that works without script. It reads what the API reads, refs and objects through the functions of their routes and branches through `view`, and never reads content from the database.
+The web read surface (C-22) is in `src/web/`: server-rendered HTML under `/app` that works without script. It reads what the API reads, refs and objects through the functions of their routes and branches through `view`, and never reads content from the database. A page that takes no place of section query in time answers 503 with `retry-after`, as the API does.
+
+The spec page reads the outline of every prompt, which keeps a processor long for a large one, so it is built away from the threads that serve requests. Its time is in proportion to the text: sections of one name are told apart by a number without trying every number below it, and a docs fence inside a docs fence, which `napl` does not have, is shown like any other fence, so no prompt can make the renderer call itself until the stack is spent and the process with it.
 
 `GET /app` lists the caller's projects. `/app/p/{project}` lists the branches, and its pages are:
 
@@ -260,7 +262,7 @@ The pages are built for WCAG 2.2 AA: a skip link, header, navigation, main and f
 
 `GET /v1/p/{project}/q?ref=&expr=` (I-14) answers what `napl q --shareable <expr>` answers for the closure of a branch and its records (`ref` defaults to `branches/main`; a branch never set answers as an empty store). It fetches the closure from the bucket, leaving transitions' own references behind, and writes it as a throwaway workspace: the loose store, `HEAD`, the generated files, the branch's record files and the policy file its `policy` record names (as `.napl/policy.json`), each module's prompt at the path the store records: the `promptPath` of its module-state, else the `modulePath` of the newest landed proposal on it, unless the module's files have since moved to another crate directory; a store that records neither puts it at `<crate directory>/<module>.napl` (the crate directory is where the module's files were installed, and a directory whose underscored name is the module names the file) and an empty manifest per crate, so no manifest diagnostic is invented. A surface is never hosted and no answer needs one. A covered file of an anchored module is code the hosted copy never holds: a placeholder stands at its path, the module-state is rewritten to name the placeholder's hash, so nothing that did not move reads as moved, and the file reads as promised. A code blob that was promised is replaced by a placeholder, and the trees, module-states and snapshot that lead to it are rewritten; the answer is mapped back to the real hashes, each promised file in `modules[].files` reads as `{path, promised}` and each section file carries `promised`. Why a module is pending is read under the names its states have in the store, not under the rewritten ones, because its transitions name the stored ones. A drift verdict's evidence and code fingerprint are promised content, so `state.awaitingDirection` lists every undirected verdict on the branch's records whose sentence has not moved, each carrying the detail it stands on as `promised`; the client mirrors only verdicts that stood when it pushed. `history[].usage` reads null, because receipts never sync. Every path from the store, including every file an attribution record claims, is checked to stay inside the workspace, else the query is refused.
 
-The evaluation runs in a child process of the service, `napl-sync-api evaluate`, which builds the document with `napl`'s own code and evaluates the expression with `napl q`'s own evaluator, so the clock, environment and input builtins are refused exactly as locally. The child has an empty environment, a memory limit and a processor limit, and is killed after the timeout (default 30 seconds) or past 16 MiB of output: `resource-limit`. A refused expression is `query-error` with `exitCode`. At most 4 evaluations run at once.
+The evaluation runs in a child process of the service, `napl-sync-api evaluate`, which builds the document with `napl`'s own code and evaluates the expression with `napl q`'s own evaluator, so the clock, environment and input builtins are refused exactly as locally. The child has an empty environment, a memory limit and a processor limit, and is killed after the timeout (default 30 seconds) or past 16 MiB of output: `resource-limit`. A refused expression is `query-error` with `exitCode`. At most 4 evaluations run at once, and at most 2 of them for one org, that of the project asked about. A question or a page first takes a place of its org's 2 and then one of the 4 (`QuerySlots`), so one org has no more than 2 waiting among everybody's. One that has no place after 5 seconds is `unavailable`, with `retry-after`. A place is held from before the closure is fetched until the child has ended.
 
 `view` answers what the web pages need through the same closure, the same materialized workspace, the same slots and the same child process (`napl-sync-api view`): the same document without its history, with the prompt text of each module and the sentences that verdicts wait on, or, when a second branch is named, both closures laid down together and the intent diff from that branch's head to the first one's, which `napl ci intent-diff` computes.
 
@@ -272,7 +274,7 @@ A report is written as an upload is: first its bytes, with no transaction open, 
 
 The worker writes nothing that lasts to a frozen or suspended project: no object, ref or event. It reads the switches before it writes, again under the project's lock before the report's row is committed and again under it in the transaction of the ref, so once a freeze is committed no row and no ref is written, and bytes put meanwhile are removed again.
 
-That a preview is owed is a row of `owed_previews`: the org, the project and the version of its refs the preview is owed up to, and no ref, name of a person or text. The transaction that moves a ref for a client writes it, so no such move is answered without it; the worker's own moves and a call that only sets records write none. To make a preview the worker takes the project's claim, an advisory lock of a transaction of its own that it tries and never waits for, so of two servers on one database one makes it and the other leaves it. Under the claim it reads the version and the refs in one statement, writes what differs and takes the row away with the claim, but only while its version is still that one: a move that came meanwhile keeps the row, and the project is previewed again. The row is not locked while a preview is made, so no push waits for one. The comparisons of prompts run away from the runtime: `napl`'s reading of a prompt with thousands of headings takes many seconds. A server killed at any step leaves the row, and whoever makes it next writes only what is not written yet. The database ends a claim that has said nothing for 10 seconds, which its holder keeps off by an empty query every 2 seconds, so a server whose host is gone keeps nobody out for longer; and before each move of a ref the maker asks its claim once more, so one that was stopped and wakes up writes no ref. The transactions in which the worker holds an object's name while it talks to the bucket end after the same silence.
+That a preview is owed is a row of `owed_previews`: the org, the project and the version of its refs the preview is owed up to, and no ref, name of a person or text. The transaction that moves a ref for a client writes it, so no such move is answered without it; the worker's own moves and a call that only sets records write none. To make a preview the worker takes the project's claim, an advisory lock of a transaction of its own that it tries and never waits for, so of two servers on one database one makes it and the other leaves it. Under the claim it reads the version and the refs in one statement, writes what differs and takes the row away with the claim, but only while its version is still that one: a move that came meanwhile keeps the row, and the project is previewed again. The row is not locked while a preview is made, so no push waits for one. The comparisons of prompts run away from the runtime: a large prompt keeps a processor long, and `napl-store`'s merge takes time that grows with the square of it. One preview has 30 seconds. After that it counts as failed: it is given up, its row goes unless a later move has come to it, and the log says so without a name or a word of the prompt, so the project's next push owes a new one. What it had started away from the runtime cannot be stopped and runs to its end; until then the server makes no preview of that org, whose rows stay owed, so an org has at most one such computation and its previews never pile up beside it. A server killed at any step leaves the row, and whoever makes it next writes only what is not written yet. The database ends a claim that has said nothing for 10 seconds, which its holder keeps off by an empty query every 2 seconds, so a server whose host is gone keeps nobody out for longer; and before each move of a ref the maker asks its claim once more, so one that was stopped and wakes up writes no ref. The transactions in which the worker holds an object's name while it talks to the bucket end after the same silence.
 
 A server previews at once what its own pushes name, and at its start and every 2 seconds every project the table holds, which `select org, project from owed_previews` finds past row-level security through a select-only policy of this table for `app.previews`. It reads as many rows as projects are owed a preview, however many projects there are. A preview that fails is logged, keeps its row and is tried again by that server after 0, 1, 3, 7, 15 and from then on 31 looks, and at once after a push to the project or a restart. A frozen or suspended project keeps its row without a word and is tried at every look, so it is previewed after the thaw or resume, also by a server that was started meanwhile. The row names nobody, so the erasure of a person leaves it, and what is owed is made.
 
@@ -606,6 +608,30 @@ expect: { previewed_by_the_other: true, stale_refs_written: 0 }
 name: a held project keeps its preview and gets it after the thaw or resume from a server started meanwhile
 given: { hold: [frozen, suspended], server: started-during-the-hold }
 expect: { written_while_held: nothing, previewed_after_release: true }
+:::
+
+::: test
+name: one prompt of thousands of headings keeps no other project waiting
+given: { headings: 8000, proposal: edits-a-section, other_project: pushed-just-after }
+expect: { other_previewed_within_seconds: 10 }
+:::
+
+::: test
+name: a preview that outlasts its 30 seconds is given up and the next project's is made
+given: { bucket: slow-for-the-first-project }
+expect: { next_previewed: true, row_of_the_first: gone, prompt_text_in_log: false, after_the_next_push: previewed }
+:::
+
+::: test
+name: the slow questions of one org leave places for another
+given: { org_one: { people: 2, slow_questions: 8 }, org_two: [q, page] }
+expect: { org_two_within_seconds: 3, org_one: [2-evaluated, 6-unavailable-with-retry-after] }
+:::
+
+::: test
+name: a spec page of docs openers inside docs leaves the server up
+given: { openers: 4000, headings_of_one_name: 3 }
+expect: { status: 200, ids: distinct, server: up }
 :::
 
 ::: test
